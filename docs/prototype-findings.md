@@ -181,6 +181,14 @@ are saved under `out/`. `--at X Y` first moves the pointer (with fake-input).
 * A dialog or notification on screen spoils the pixel diff. The test waits 1.5 s
   after `Start`.
 
+### Chromium-based browser (checked by the lead with the user, 2026-12-25)
+
+* Page: a long local HTML page in a Chromium-based browser, pointer moved to (960, 600) over the page.
+* fake-input, 5 clicks down: the page scrolled down by about two content blocks (12.27% of pixels changed).
+* RemoteDesktop portal, `--smooth`, 5 clicks "down" (`dy = +15` each): the page scrolled **up** by the same distance, back to the starting view (13.03% changed).
+  The smooth axis sign of the portal is the opposite of fake-input here, so the real app must calibrate the direction (scroll, compare frames, flip the sign if the content moved the wrong way) instead of trusting the sign.
+* The portal also shows a "Remote control started" notification on every session, which would end up in a screenshot taken right after.
+
 ### Sticky headers
 
 The first fake-input test scrolled Claude Code's TUI in Konsole and a sticky
