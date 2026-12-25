@@ -1,0 +1,15 @@
+[package]
+name = "pv_scatto"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+ashpd = { version = "0.14.3", features = ["tokio", "remote_desktop", "screencast", "screenshot"] }
+clap = { version = "4.6.10", features = ["derive"] }
+png = "0.18.1"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "time"] }
+wayland-client = "0.31.15"
+wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
+wl-clipboard-rs = "0.9.5"
+zbus = { version = "6", default-features = false, features = ["tokio"] }
