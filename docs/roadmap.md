@@ -137,31 +137,23 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 
 ## 8. Screen recorder
 
+Requirements from the user (2026-12-25): the smallest possible files, visible key presses, cursor and cursor highlight, a window or a rectangle as the source, a chosen frame rate.
+There is no video editor.
+
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
-| Record full screen, window or region through PipeWire (ScreenCast portal) | M6 | ⬜ |
-| MP4 (H.264), WebM; audio-only MP3 | M6 | ⬜ |
-| Audio: microphone, system sound, both; quality options; auto gain | M6 | ⬜ |
-| Webcam overlay | M6 | ⬜ |
-| Mouse clicks highlighted, click sound | M6 | ⬜ |
+| Record a window or a rectangle (PipeWire through the ScreenCast portal; full screen as a rectangle) | M6 | ⬜ |
+| Frame rate chosen by the user | M6 | ⬜ |
+| Smallest files: an efficient codec tuned for screen content (AV1 or HEVC, chosen after measuring), frames that did not change are not encoded again | M6 | ⬜ |
+| Key presses shown on the video | M6 | ⬜ |
+| Cursor drawn, with an optional highlight around it and marks for mouse clicks | M6 | ⬜ |
+| Audio: microphone, system sound, both | M6 | ⬜ |
 | Pause and resume | M6 | ⬜ |
-| Follow the mouse pointer, move the region while recording, fixed-size region | M6 | ⬜ |
-| Zoom in and out while recording | M6 | ⬜ |
-| Control bar that is never recorded, customizable | M6 | ⬜ |
-| Scheduled recordings with start and end time | Later | ⬜ |
-| Repeat last recording; recover after a crash | M6 | ⬜ |
+| Control bar that is never recorded | M6 | ⬜ |
+| Recover a recording after a crash | M6 | ⬜ |
+| Webcam overlay, scheduled recordings | Later | ⬜ |
 
-## 9. Video editor
-
-| Feature | Phase | Status |
-| :--- | :--- | :--- |
-| Trim and cut sections, step frame by frame | M7 | ⬜ |
-| Annotations on video (text, arrows, shapes), re-editable | M7 | ⬜ |
-| Zoom effects, title clip | M7 | ⬜ |
-| Save a frame to file or clipboard | M7 | ⬜ |
-| Export to animated GIF; convert and resize MP4; extract audio | M7 | ⬜ |
-
-## 10. Settings and platform
+## 9. Settings and platform
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
@@ -177,9 +169,8 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 
 * **M1 — Everyday capture:** tray, hotkeys, capture toolbar, selection overlay with magnifier and colour readout, all capture modes, clipboard and file outputs with name templates, settings.
 * **M2 — Scrolling capture:** both modes, stitching without repeated sticky parts.
-* **M3 — Editor:** tabs, all annotation tools, basic image editing, re-editable project format.
+* **M3 — Editor:** tabs, all annotation tools, basic image editing, re-editable project format. The user wants a powerful editor, so it gets the most care after capture.
 * **M4 — Screen tools:** magnifier, colour picker, ruler, crosshair, screen focus, pin to screen, history.
 * **M5 — More outputs and effects:** print, PDF, upload, email, OCR, effects, more formats.
 * **M6 — Screen recorder.**
-* **M7 — Video editor.**
 * **Later:** other desktops, Flatpak, scanner, scheduled recordings, artistic effects.
