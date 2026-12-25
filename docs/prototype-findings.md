@@ -243,10 +243,10 @@ Agreed with the user on 2026-12-25:
   * Scroll up with large wheel steps, since no frames are kept on the way up; check the frame after each burst.
   * The `Home` key (fake-input can send keys) is a faster alternative, but in a focused text field it only moves the caret, so wheel scrolling stays the reliable path and `Home` is at most a first try.
   * Cap the upward scroll (time or number of bursts) for feeds that load more content at the top (chats), and then start from wherever it stopped.
-* **Option "from the current position"** for long feeds where the top is far away or endless: skip the upward scroll and capture downward from here.
-* **Chat mode** (no other tool seems to have it): chats keep the newest messages at the bottom and load history upward, so capture goes **upward** from the current position and the frames are stitched in reverse order.
-  * The user stops it with `Esc` or a stop button, or it stops at a set number of screens or height.
-  * After each step, wait until the frame is stable, because history loads lazily (spinners, content jumping as older messages arrive).
-  * The input box at the bottom and the chat header are fixed chrome and are kept once, like sticky headers.
+* **Mode "from here"** (for chats, feeds and any page): skip the upward scroll and capture downward from the current position to the end.
+  The user scrolls up by hand to where the capture should begin and presses the hotkey; the result goes down to the newest message.
+  No stop key and no guessing of a scroll count is needed, because the end is found automatically (the frame stops changing).
+  The chat header and input box are fixed chrome and are kept once, like sticky headers.
+  Wait for a stable frame after each step, since chats may load or animate content.
 * **Remember the clicks sent upward** so the app can offer to scroll the window back to where the user was.
 * Stop at the bottom when a frame no longer changes after a scroll step, or at a user-set maximum height.
