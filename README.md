@@ -102,6 +102,18 @@ If the file was saved but the clipboard failed, the message names the saved file
 
 Findings so far are in [docs/prototype-findings.md](docs/prototype-findings.md); the full feature plan is in [docs/roadmap.md](docs/roadmap.md).
 
+## Editor (core only)
+
+The editor has no window yet; its core is a library module (`src/editor/`) that the editor window will drive.
+It holds a capture and annotation objects over it: lines and arrows (triangle, open or disc heads at either end),
+rectangles and ellipses (stroke, fill or both, dash styles), a highlighter, blur and pixelate regions, numbered steps
+and text in any installed font (size, bold, italic, alignment, background box, outline, shadow).
+Objects can be added, removed, moved, reshaped by their handles, restyled, duplicated, brought to front or sent back,
+picked with the pointer, and the image cropped; every edit can be undone and redone.
+Rendering is anti-aliased at the image's resolution; a text whose font is missing is drawn in another one and reported.
+The result is saved as PNG or copied to the clipboard; a project file (a PNG of the result carrying the capture and
+the objects) reopens with every object still editable.
+
 ## Install on Arch Linux
 
 `packaging/arch/PKGBUILD` builds the package `pv_scatto-git` from the latest commit on GitHub.

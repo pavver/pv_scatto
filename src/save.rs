@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::NaiveDateTime;
+use chrono::{Local, NaiveDateTime};
 
 use crate::image::RgbImage;
 
@@ -17,6 +17,12 @@ const MAX_ATTEMPTS: u32 = 1000;
 
 /// Encodes an image as an 8-bit RGB PNG.
 pub fn encode_png(image: &RgbImage) -> Result<Vec<u8>> {
+    encode_png_with(image, &[])
+}
+
+/// Encodes an image as an 8-bit RGB PNG carrying `chunks` (name, data) after its pixels; each
+/// name must follow the PNG chunk naming rules.
+pub fn encode_png_with(image: &RgbImage, chunks: &[([u8; 4], &[u8])]) -> Result<Vec<u8>> {
     let size = image.size();
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, size.width(), size.height());
@@ -26,6 +32,11 @@ pub fn encode_png(image: &RgbImage) -> Result<Vec<u8>> {
     writer
         .write_image_data(image.rgb())
         .context("cannot encode the PNG")?;
+    for (name, data) in chunks {
+        writer
+            .write_chunk(png::chunk::ChunkType(*name), data)
+            .context("cannot add a chunk to the PNG")?;
+    }
     writer.finish().context("cannot finish the PNG")?;
     Ok(png)
 }
@@ -48,6 +59,12 @@ pub fn file_name(stamp: &str, attempt: u32) -> String {
         0 => format!("{FOLDER}_{stamp}.png"),
         n => format!("{FOLDER}_{stamp}_{n}.png"),
     }
+}
+
+/// Writes `png` into `dir` (created when missing) under a free name for the local time now, and
+/// returns its path.
+pub fn save_now(dir: &Path, png: &[u8]) -> Result<PathBuf> {
+    save_new(dir, &stamp(Local::now().naive_local()), png)
 }
 
 /// Writes `png` into `dir` (created when missing) under the first free name for `stamp`, and
@@ -199,6 +216,35 @@ mod tests {
         let dir = screenshot_dir()?;
         assert!(dir.is_absolute());
         assert_eq!(dir.file_name(), Some(std::ffi::OsStr::new(FOLDER)));
+        Ok(())
+    }
+
+    #[test]
+    fn save_now_names_the_file_after_the_time() -> Result<()> {
+        let dir = scratch("save-now")?;
+        let path = save_now(&dir, b"png")?;
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let today = Local::now().format("pv_scatto_%Y-%m-%d_").to_string();
+        assert!(name.starts_with(&today) && name.ends_with(".png"), "{name}");
+        assert_eq!(fs::read(&path)?, b"png");
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn extra_chunks_ride_along_and_the_pixels_stay() -> Result<()> {
+        let size = Size::new(1, 1).ok_or_else(|| anyhow!("empty"))?;
+        let image = RgbImage::new(size, vec![9, 8, 7])?;
+        let png = encode_png_with(&image, &[(*b"tsTA", b"hello")])?;
+        let at = png.windows(4).position(|w| w == b"tsTA");
+        let data = at.and_then(|at| png.get(at + 4..at + 9));
+        assert_eq!(data, Some(&b"hello"[..]));
+        let length = at.and_then(|at| png.get(at - 4..at));
+        assert_eq!(length, Some(&[0, 0, 0, 5][..]));
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        reader.next_frame(&mut pixels)?;
+        assert_eq!(&pixels[..3], image.rgb());
         Ok(())
     }
 

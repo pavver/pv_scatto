@@ -1,10 +1,12 @@
 # src
 
-The application crate: KWin capture, the frozen-screen overlay, delivery to file and clipboard, the tray, settings.
+The application crate: KWin capture, the frozen-screen overlay, the editor core, delivery to file and clipboard,
+the tray, settings.
 `main.rs` is the command line; everything else is the library it and the dev examples use.
 
 - `capture.rs` - one capture from mode to delivery: delay, KWin image, selection, remembering it for repeat
 - `clipboard.rs` - the clipboard hand-off to a detached child that serves the PNG
+- `editor/` - the image editor's core: annotation objects, editing with undo, rendering, project file
 - `export.rs` - delivering a confirmed selection: crop, save, copy, retry without a second file
 - `geometry.rs` - whole-pixel sizes, pixels and pixel rectangles
 - `icon.rs` - the app icon: its theme names, the SVGs to install and the tray's fallback pixmaps
@@ -18,10 +20,10 @@ The application crate: KWin capture, the frozen-screen overlay, delivery to file
 - `notify.rs` - desktop notifications: the delay countdown and tray failures
 - `overlay/` - the fullscreen selection overlay: window, screen, selection model, magnifier
 - `pixel.rs` - QImage buffer decoding into opaque RGB
-- `save.rs` - PNG encoding, the screenshot folder, clash-free file names and whole-file replacement
+- `save.rs` - PNG encoding (with extra chunks), the screenshot folder, clash-free file names, whole-file replacement
 - `settings.rs` - the user's settings file (region release, guide tint): the model, its text format, load and save
 - `shortcuts.rs` - global shortcuts through the XDG GlobalShortcuts portal
 - `state.rs` - the last capture in the XDG state folder, for repeat
-- `test_support.rs` - helpers the unit tests share: pixels, sizes, scratch folders, stub clipboard servers
+- `test_support.rs` - helpers the unit tests share: pixels, sizes, a sample image, scratch folders, stub servers
 - `tray.rs` - the single-instance tray icon and menu, and its restart after an upgrade
 - `upgrade.rs` - noticing the running executable was replaced, and re-executing the new one

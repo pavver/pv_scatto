@@ -2,6 +2,7 @@
 
 pub mod capture;
 pub mod clipboard;
+pub mod editor;
 pub mod export;
 pub mod geometry;
 pub mod icon;

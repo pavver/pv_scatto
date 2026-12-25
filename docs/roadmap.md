@@ -68,31 +68,31 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
 | Tabs for several captures; workspaces to group tabs | M3 | ⬜ |
-| Text: shadow, outline, tails, curved text, oval text box, font preview, large sizes | M3 | ⬜ |
-| Lines: straight, curved, pencil, polyline, L-line, dash styles, fancy styles | M3 | ⬜ |
-| Arrows, including 3D arrows | M3 | ⬜ |
-| Highlighter (rectangle, rounded, oval) and line highlighter | M3 | ⬜ |
-| Rectangle, ellipse, filled polygon, outline effect | M3 | ⬜ |
+| Text: shadow, outline, tails, curved text, oval text box, font preview, large sizes | M3 | 🔬 (core: any system font with bold, italic, size, alignment, background, outline, shadow; missing font falls back and is reported; tails, curved and oval text ⬜; no UI yet) |
+| Lines: straight, curved, pencil, polyline, L-line, dash styles, fancy styles | M3 | 🔬 (core: straight lines, four dash styles; the rest ⬜; no UI yet) |
+| Arrows, including 3D arrows | M3 | 🔬 (core: triangle, open and disc heads at either end or both; 3D ⬜; no UI yet) |
+| Highlighter (rectangle, rounded, oval) and line highlighter | M3 | 🔬 (core: rectangle, multiplied like ink; rounded, oval, line ⬜) |
+| Rectangle, ellipse, filled polygon, outline effect | M3 | 🔬 (core: rectangle and ellipse with stroke, fill or both; polygon, outline effect ⬜) |
 | Callouts and brackets | M3 | ⬜ |
-| Number and letter stamps, steps 0–999 | M3 | ⬜ |
+| Number and letter stamps, steps 0–999 | M3 | 🔬 (core: numbered discs, the next number one above the highest; letters ⬜) |
 | Emoji | M3 | ⬜ |
 | Insert mouse pointer or icon (left/right click marks) | M3 | ⬜ |
-| Blur and pixelate | M3 | ⬜ |
+| Blur and pixelate | M3 | 🔬 (core: rectangular regions, blur radius and block size) |
 | Magnifier object (zoomed inset) | M3 | ⬜ |
 | Spotlight (dim everything but a region) | M3 | ⬜ |
 | Caption (bar with text above or below the image) | M3 | ⬜ |
 | Watermark image | M5 | ⬜ |
 | Date and time stamp | M3 | ⬜ |
 | Eraser, clone tool, fill with colour (tolerance, transparent fill) | M3 | ⬜ |
-| Select canvas: crop, copy, cut, paste, delete, fill | M3 | ⬜ |
-| Multi-select, align, bring to front or send to back, flip, rotate objects | M3 | ⬜ |
-| Copy, cut, paste and drag annotation objects (Ctrl to copy) | M3 | ⬜ |
-| Undo and redo | M3 | ⬜ |
+| Select canvas: crop, copy, cut, paste, delete, fill | M3 | 🔬 (core: crop, objects keep their place on the picture; the rest ⬜) |
+| Multi-select, align, bring to front or send to back, flip, rotate objects | M3 | 🔬 (core: front, back, one step up or down; multi-select, align, flip, rotate ⬜) |
+| Copy, cut, paste and drag annotation objects (Ctrl to copy) | M3 | 🔬 (core: move, reshape by handles, duplicate, hit tests; clipboard of objects ⬜) |
+| Undo and redo | M3 | 🔬 (core: every edit) |
 | Zoom 1%–5000%, Ctrl+wheel, fit to width, zoom to selection | M3 | ⬜ |
 | Keyboard shortcuts for every tool, Tab to cycle tools | M3 | ⬜ |
 | Statistics: size, pixel count, unique colours of a selection | M3 | ⬜ |
 | Make background transparent (tolerance, anti-aliasing) | M5 | ⬜ |
-| Re-editable project format that keeps annotation objects (like FSC) | M3 | ⬜ |
+| Re-editable project format that keeps annotation objects (like FSC) | M3 | 🔬 (core: a PNG of the result with the capture and the objects in private chunks) |
 | Ask to save changes on close; recent files | M3 | ⬜ |
 
 ## 5. Image editing

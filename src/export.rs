@@ -4,12 +4,11 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use chrono::Local;
 
 use crate::clipboard;
 use crate::geometry::PixelRect;
 use crate::image::RgbImage;
-use crate::save::{encode_png, save_new, stamp};
+use crate::save::{encode_png, save_now};
 
 /// A file already saved for a selection, kept so a retry does not save it twice.
 struct Saved {
@@ -57,7 +56,7 @@ impl Export {
 
     fn save(&self, image: &RgbImage, rect: PixelRect) -> Result<Saved> {
         let png = encode_png(&image.crop(rect)?)?;
-        let path = save_new(&self.dir, &stamp(Local::now().naive_local()), &png)?;
+        let path = save_now(&self.dir, &png)?;
         Ok(Saved { rect, path, png })
     }
 }
