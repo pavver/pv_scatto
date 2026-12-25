@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <title>pv_scatto</title>
+  <rect width="24" height="24" fill="#1F1F1F"/>
+  <rect x="0.375" y="0.375" width="23.25" height="23.25" fill="none" stroke="#4A4A4A" stroke-width="0.75"/>
+  <path d="M3.75 9V3.75H9M15 3.75h5.25V9M20.25 15v5.25H15M9 20.25H3.75V15"
+        fill="none" stroke="#C5C5C5" stroke-width="1.5"/>
+  <path fill="#F0A53A" d="M7.5 7.5h6v3h-6zM13.5 13.5h3v3h-6v-3z"/>
+  <path fill="#D9B98A" d="M13.5 7.5h3v6h-3zM7.5 10.5h3v6h-3z"/>
+</svg>

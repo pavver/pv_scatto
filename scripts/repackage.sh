@@ -7,7 +7,7 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 build_dir="$repo/target/pkgbuild"
 
 mkdir -p "$build_dir"
-cp "$repo/packaging/arch/PKGBUILD" "$build_dir/PKGBUILD"
+cp "$repo/packaging/arch/PKGBUILD" "$repo/packaging/arch/pv_scatto.install" "$build_dir/"
 cd "$build_dir"
 rm -rf src pv_scatto
 PV_SCATTO_REPO="file://$repo" makepkg --force --cleanbuild --syncdeps

@@ -4,17 +4,21 @@ pub mod capture;
 pub mod clipboard;
 pub mod export;
 pub mod geometry;
+pub mod icon;
 pub mod image;
 pub mod install;
 pub mod kwin;
+pub mod launcher;
 pub mod mode;
 pub mod notify;
 pub mod overlay;
 pub mod pixel;
 pub mod save;
+pub mod settings;
 pub mod shortcuts;
 pub mod state;
 pub mod tray;
+pub mod upgrade;
 
 #[cfg(test)]
 mod test_support;

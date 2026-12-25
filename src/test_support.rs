@@ -1,4 +1,4 @@
-//! Helpers the unit tests share: scratch folders and stub clipboard servers.
+//! Helpers the unit tests share: scratch folders, stub clipboard servers, a fake executable.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -23,6 +23,20 @@ pub fn rect(a: (u32, u32), b: (u32, u32)) -> PixelRect {
 /// A size; a test that asks for an empty one is wrong, so it panics.
 pub fn size(width: u32, height: u32) -> Size {
     Size::new(width, height).unwrap_or_else(|| panic!("empty test size {width}x{height}"))
+}
+
+/// A stand-in for the pv_scatto executable in `dir`: it appends its arguments as a line to
+/// `args` in `dir`; a `pick` then waits a minute, like a pick nobody answers.
+pub fn fake_pv_scatto(dir: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = dir.join("fake_pv_scatto");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> {}\n[ \"$1\" = pick ] && exec sleep 60\nexit 0\n",
+        dir.join("args").display()
+    );
+    std::fs::write(&exe, script)?;
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;
+    Ok(exe)
 }
 
 /// The path of the scratch folder `name` of this test process.

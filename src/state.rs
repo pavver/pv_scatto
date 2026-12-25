@@ -3,14 +3,13 @@
 //! The file holds one line: `area LEFT TOP WIDTH HEIGHT` in device pixels of the monitor, or the
 //! word of a whole capture (`full`, `window`, `pick`).
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::geometry::{Pixel, PixelRect};
 use crate::mode::{Mode, Whole};
-use crate::save::replace;
+use crate::save::{read_if_present, replace};
 
 /// What `repeat` takes again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,12 +79,8 @@ pub fn state_file() -> Result<PathBuf> {
 
 /// The last capture in `file`; none when no capture was taken yet.
 pub fn load(file: &Path) -> Result<Option<Last>> {
-    let text = match fs::read_to_string(file) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => {
-            return Err(error).with_context(|| format!("cannot read {}", file.display()));
-        }
+    let Some(text) = read_if_present(file)? else {
+        return Ok(None);
     };
     Last::parse(text.trim())
         .with_context(|| format!("{} is damaged", file.display()))
@@ -99,6 +94,8 @@ pub fn save(file: &Path, last: Last) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::test_support::{rect, scratch};
 

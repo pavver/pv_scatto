@@ -1,139 +1,45 @@
-//! The resident tray app: a StatusNotifierItem with a menu of every capture mode, a delay and the
-//! screenshot folder, plus the global shortcuts. Only one runs per session.
-//!
-//! Each capture runs as a child `pv_scatto <mode>` process: winit lets a process open its event
-//! loop only once, so the overlay cannot run twice inside the tray, and a crashed capture leaves
-//! the tray running. One capture runs at a time; a request while one runs is ignored.
+//! The resident tray app: a StatusNotifierItem with a menu of every capture mode, a delay, the
+//! settings and the screenshot folder, plus the global shortcuts. Only one runs per session, and
+//! it restarts itself when its executable is upgraded. Captures run through the [`Launcher`].
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::Command;
+use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 
-use anyhow::{Context, Result, anyhow};
-use ksni::MenuItem;
+use anyhow::{Context, Result};
 use ksni::blocking::TrayMethods;
 use ksni::menu::{RadioGroup, RadioItem, StandardItem, Submenu};
+use ksni::{Icon, MenuItem};
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
 use crate::geometry::Size;
-use crate::install::{APP_ID, ICON};
+use crate::icon::{self, TRAY_ICON};
+use crate::install::APP_ID;
+use crate::launcher::{Launcher, show_failure};
 use crate::mode::{FIXED_SIZE, Mode, Whole};
-use crate::{notify, shortcuts};
+use crate::overlay::guides::Tint;
+use crate::overlay::selection::OnRelease;
+use crate::settings::{self, Settings};
+use crate::shortcuts;
+use crate::upgrade;
 
 /// The delays the menu offers, in seconds; the first is no delay.
 const DELAYS: [u32; 4] = [0, 3, 5, 10];
 /// The fixed region sizes the menu offers after the shortcut's [`FIXED_SIZE`].
 const FIXED_SIZES: [(u32, u32); 4] = [(800, 600), (1024, 768), (1280, 720), (1920, 1080)];
 
-/// The `pv_scatto` arguments of a capture of `mode` after `delay` seconds.
-fn capture_args(mode: Mode, delay: u32) -> Vec<String> {
-    let mut args = mode.args();
-    if delay > 0 {
-        args.extend(["--delay".to_owned(), delay.to_string()]);
-    }
-    args
-}
-
-/// What the user sees when a capture process failed: its last line of error output.
-fn failure_reason(status: ExitStatus, stderr: &[u8]) -> String {
-    let stderr = String::from_utf8_lossy(stderr);
-    stderr
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .map_or_else(|| format!("pv_scatto ended with {status}"), str::to_owned)
-}
-
-/// The delay for the next captures and whether one is running.
-#[derive(Debug, Default)]
-struct Launch {
-    delay: u32,
-    running: bool,
-}
-
-impl Launch {
-    /// The arguments of a capture of `mode`, which now counts as running; none while another runs.
-    fn begin(&mut self, mode: Mode) -> Option<Vec<String>> {
-        if self.running {
-            return None;
-        }
-        self.running = true;
-        Some(capture_args(mode, self.delay))
-    }
-}
-
-/// Starts capture processes of the pv_scatto executable, one at a time. The menu and the
-/// shortcuts share it.
-pub struct Launcher {
-    exe: PathBuf,
-    launch: Mutex<Launch>,
-}
-
-impl Launcher {
-    pub fn new(exe: PathBuf) -> Self {
-        Self {
-            exe,
-            launch: Mutex::default(),
-        }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Launch> {
-        // A panic while holding the lock left plain data, still valid.
-        self.launch.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn delay(&self) -> u32 {
-        self.lock().delay
-    }
-
-    fn set_delay(&self, delay: u32) {
-        self.lock().delay = delay;
-    }
-
-    /// Starts a capture of `mode` unless one is running; a failure is shown as a notification.
-    /// Returns the thread that waits for the capture.
-    pub fn start(self: &Arc<Self>, mode: Mode) -> Option<JoinHandle<()>> {
-        let args = self.lock().begin(mode)?;
-        let launcher = Arc::clone(self);
-        Some(std::thread::spawn(move || {
-            let result = launcher.capture(&args);
-            launcher.lock().running = false;
-            if let Err(error) = result {
-                show_failure("Capture failed", &format!("{error:#}"));
-            }
-        }))
-    }
-
-    /// Runs one capture process to its end.
-    fn capture(&self, args: &[String]) -> Result<()> {
-        let output = Command::new(&self.exe)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .with_context(|| format!("cannot start {}", self.exe.display()))?;
-        if output.status.success() {
-            return Ok(());
-        }
-        Err(anyhow!(failure_reason(output.status, &output.stderr)))
-    }
-}
-
-/// Shows that `what` failed and why as a notification, or on stderr when even that fails.
-fn show_failure(what: &str, reason: &str) {
-    if let Err(error) = notify::failure(what, reason) {
-        eprintln!("pv_scatto: {what}: {reason} (and the notification failed: {error:#})");
-    }
-}
-
 /// The tray icon and its menu.
 struct Tray {
     launcher: Arc<Launcher>,
     folder: PathBuf,
     quit: Sender<()>,
+    /// The icon for a panel that cannot find [`TRAY_ICON`] in the icon theme.
+    pixmaps: Vec<Icon>,
+    /// Where the settings the Settings menu changes are kept.
+    settings_file: PathBuf,
+    /// The settings as in the file; none when it could not be read.
+    settings: Option<Settings>,
 }
 
 impl Tray {
@@ -203,6 +109,91 @@ impl Tray {
     }
 }
 
+/// The region choices the Settings menu offers, with their labels.
+const REGION_CHOICES: [(OnRelease, &str); 2] = [
+    (OnRelease::Capture, "Region: capture on release"),
+    (OnRelease::Adjust, "Region: adjust before capture"),
+];
+
+/// The guide line choices the Settings menu offers, with their labels.
+const GUIDE_CHOICES: [(Tint, &str); 2] = [
+    (Tint::Lightness, "Guide lines: lightness"),
+    (Tint::Hue, "Guide lines: hue"),
+];
+
+impl Tray {
+    /// The settings in `file`; none, after saying why, when they cannot be read.
+    fn read_settings(file: &Path) -> Option<Settings> {
+        match settings::load(file) {
+            Ok(settings) => Some(settings),
+            Err(error) => {
+                show_failure("Cannot read the settings", &format!("{error:#}"));
+                None
+            }
+        }
+    }
+
+    /// A radio group of `choices` with `now` checked, whose pick `set`s that choice in the
+    /// settings file. Without settings (`now` is none) its entries are greyed out and none is
+    /// checked.
+    fn choice<T: PartialEq + Copy + Send + Sync + 'static>(
+        choices: &'static [(T, &'static str)],
+        now: Option<T>,
+        set: fn(&mut Settings, T),
+    ) -> MenuItem<Self> {
+        let options = choices.iter().map(|(_, label)| RadioItem {
+            label: (*label).to_owned(),
+            enabled: now.is_some(),
+            ..Default::default()
+        });
+        RadioGroup {
+            selected: choices
+                .iter()
+                .position(|(choice, _)| Some(*choice) == now)
+                // An index past the options checks none of them.
+                .unwrap_or(choices.len()),
+            select: Box::new(move |tray: &mut Self, index, _| {
+                if let Some(&(choice, _)) = choices.get(index) {
+                    tray.change(|settings| set(settings, choice));
+                }
+            }),
+            options: options.collect(),
+        }
+        .into()
+    }
+
+    /// The Settings submenu: the region choice and the guide line choice.
+    fn settings_menu(&self) -> MenuItem<Self> {
+        let now = self.settings;
+        Submenu {
+            label: "Settings".to_owned(),
+            submenu: vec![
+                Self::choice(&REGION_CHOICES, now.map(|s| s.region), |s, region| {
+                    s.region = region;
+                }),
+                MenuItem::Separator,
+                Self::choice(&GUIDE_CHOICES, now.map(|s| s.guides), |s, guides| {
+                    s.guides = guides;
+                }),
+            ],
+            ..Default::default()
+        }
+        .into()
+    }
+
+    /// Applies `edit` to the settings file, keeping the other settings.
+    fn change(&mut self, edit: impl FnOnce(&mut Settings)) {
+        let saved = settings::load(&self.settings_file).and_then(|mut settings| {
+            edit(&mut settings);
+            settings::save(&self.settings_file, settings).map(|()| settings)
+        });
+        match saved {
+            Ok(settings) => self.settings = Some(settings),
+            Err(error) => show_failure("Cannot save the settings", &format!("{error:#}")),
+        }
+    }
+}
+
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
         APP_ID.to_owned()
@@ -213,7 +204,11 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_name(&self) -> String {
-        ICON.to_owned()
+        TRAY_ICON.to_owned()
+    }
+
+    fn icon_pixmap(&self) -> Vec<Icon> {
+        self.pixmaps.clone()
     }
 
     /// A left click captures a region.
@@ -234,6 +229,7 @@ impl ksni::Tray for Tray {
             Self::planned_item("Record the screen"),
             MenuItem::Separator,
             self.delay_menu(),
+            self.settings_menu(),
             StandardItem {
                 label: "Open the screenshot folder".to_owned(),
                 activate: Box::new(|tray: &mut Self, _| open_folder(&tray.folder)),
@@ -276,20 +272,16 @@ fn open_folder(folder: &Path) {
 /// The D-Bus name the running tray holds, so a second one knows it is there.
 const BUS_NAME: &str = "io.github.pavver.pv_scatto";
 
-/// Runs the tray until Quit; `exe` is the pv_scatto executable and `folder` the screenshot
-/// folder. When a tray already runs in this session, says so and returns.
-pub fn run(exe: PathBuf, folder: PathBuf) -> Result<()> {
+/// Runs the tray until Quit; `exe` is the pv_scatto executable, `folder` the screenshot folder
+/// and `settings_file` the settings the Settings menu changes. When a tray already runs in this
+/// session, says so and returns. When the executable is replaced on disk, gives up the bus name
+/// and runs the new one in this process.
+pub fn run(exe: PathBuf, folder: PathBuf, settings_file: PathBuf) -> Result<()> {
     let connection = zbus::block_on(zbus::Connection::session())
         .context("cannot connect to the D-Bus session bus")?;
-    // Neither replace a running tray nor wait in line behind it.
-    let flags = RequestNameFlags::DO_NOT_QUEUE;
-    match zbus::block_on(connection.request_name_with_flags(BUS_NAME, flags)) {
-        Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => {}
-        Ok(RequestNameReply::InQueue | RequestNameReply::Exists) | Err(zbus::Error::NameTaken) => {
-            println!("pv_scatto is already running in the tray");
-            return Ok(());
-        }
-        Err(error) => return Err(error).context("cannot take the pv_scatto D-Bus name"),
+    if !claim_name(&connection)? {
+        println!("pv_scatto is already running in the tray");
+        return Ok(());
     }
     let launcher = Arc::new(Launcher::new(exe));
     let (quit, quitting) = channel();
@@ -297,74 +289,57 @@ pub fn run(exe: PathBuf, folder: PathBuf) -> Result<()> {
         launcher: Arc::clone(&launcher),
         folder,
         quit,
+        pixmaps: icon::pixmaps()?,
+        settings: Tray::read_settings(&settings_file),
+        settings_file,
     };
     let _handle = tray.spawn().context("cannot show the tray icon")?;
+    let listener = Arc::clone(&launcher);
     std::thread::spawn(move || {
-        if let Err(error) = shortcuts::listen(&launcher) {
+        if let Err(error) = shortcuts::listen(&listener) {
             show_failure("Global shortcuts are off", &format!("{error:#}"));
         }
     });
-    quitting
-        .recv()
-        .context("the tray menu stopped without a quit")
+    let link = Path::new(upgrade::SELF_EXE);
+    match upgrade::until_quit_or_replaced(&quitting, upgrade::POLL, link, || launcher.close())? {
+        None => Ok(()),
+        Some(exe) => Err(restart(&connection, &exe)),
+    }
+}
+
+/// Takes the tray's bus name; false when another tray holds it.
+fn claim_name(connection: &zbus::Connection) -> Result<bool> {
+    // Neither replace a running tray nor wait in line behind it.
+    let flags = RequestNameFlags::DO_NOT_QUEUE;
+    match zbus::block_on(connection.request_name_with_flags(BUS_NAME, flags)) {
+        Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => Ok(true),
+        Ok(RequestNameReply::InQueue | RequestNameReply::Exists) | Err(zbus::Error::NameTaken) => {
+            Ok(false)
+        }
+        Err(error) => Err(error).context("cannot take the pv_scatto D-Bus name"),
+    }
+}
+
+/// Gives up the bus name, so the new tray can take it, and runs `exe` in this process; returns
+/// only why that failed.
+fn restart(connection: &zbus::Connection, exe: &Path) -> anyhow::Error {
+    if let Err(error) = zbus::block_on(connection.release_name(BUS_NAME)) {
+        return anyhow::Error::new(error).context("cannot give up the pv_scatto D-Bus name");
+    }
+    let error = upgrade::reexec(exe);
+    show_failure("pv_scatto was upgraded", &format!("{error:#}"));
+    error
 }
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::process::ExitStatusExt;
+    use anyhow::anyhow;
 
     use super::*;
-    use crate::test_support::{scratch, size};
+    use crate::test_support::{fake_pv_scatto, scratch};
 
-    #[test]
-    fn a_capture_passes_its_delay_only_when_there_is_one() {
-        assert_eq!(capture_args(Mode::Region, 0), ["region"]);
-        assert_eq!(
-            capture_args(Mode::Fixed(size(640, 480)), 5),
-            ["fixed", "640", "480", "--delay", "5"]
-        );
-    }
-
-    #[test]
-    fn a_second_capture_waits_for_the_first_to_end() {
-        let mut launch = Launch {
-            delay: 3,
-            running: false,
-        };
-        assert_eq!(
-            launch.begin(Mode::Whole(Whole::Screen)),
-            Some(vec![
-                "full".to_owned(),
-                "--delay".to_owned(),
-                "3".to_owned()
-            ])
-        );
-        assert_eq!(launch.begin(Mode::Region), None);
-        launch.running = false;
-        assert!(launch.begin(Mode::Region).is_some());
-    }
-
-    #[test]
-    fn a_failure_shows_the_last_error_line() {
-        let status = ExitStatus::from_raw(1 << 8);
-        assert_eq!(
-            failure_reason(status, b"warning\npv_scatto: no KWin\n\n"),
-            "pv_scatto: no KWin"
-        );
-        assert_eq!(
-            failure_reason(status, b""),
-            "pv_scatto ended with exit status: 1"
-        );
-    }
-
-    /// A launcher whose executable writes its arguments to `args` in `dir`.
     fn recording_launcher(dir: &Path) -> Result<Arc<Launcher>> {
-        use std::os::unix::fs::PermissionsExt;
-        let exe = dir.join("fake_pv_scatto");
-        let script = format!("#!/bin/sh\necho \"$@\" > {}\n", dir.join("args").display());
-        std::fs::write(&exe, script)?;
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;
-        Ok(Arc::new(Launcher::new(exe)))
+        Ok(Arc::new(Launcher::new(fake_pv_scatto(dir)?)))
     }
 
     /// One line per menu entry: `-` for a separator, `~` before a greyed-out entry, a submenu's
@@ -400,6 +375,9 @@ mod tests {
             launcher: Arc::clone(launcher),
             folder: dir.to_owned(),
             quit,
+            pixmaps: Vec::new(),
+            settings_file: dir.join("settings.conf"),
+            settings: Some(Settings::default()),
         }
     }
 
@@ -425,6 +403,9 @@ mod tests {
             "~Record the screen (planned)".to_owned(),
             "-".to_owned(),
             "Delay > No delay, 3 seconds, 5 seconds*, 10 seconds".to_owned(),
+            "Settings > Region: capture on release*, Region: adjust before capture | - \
+             | Guide lines: lightness*, Guide lines: hue"
+                .to_owned(),
             "Open the screenshot folder".to_owned(),
             "-".to_owned(),
             "Quit".to_owned(),
@@ -449,7 +430,7 @@ mod tests {
         };
         (item.activate)(&mut tray, None);
         for _ in 0..500 {
-            if !launcher.lock().running {
+            if !launcher.busy() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -468,15 +449,102 @@ mod tests {
         let mut tray = tray(&launcher, &dir);
         assert_eq!(ksni::Tray::id(&tray), "pv_scatto");
         assert_eq!(ksni::Tray::title(&tray), "pv_scatto");
-        assert_eq!(ksni::Tray::icon_name(&tray), "applets-screenshooter");
+        assert_eq!(ksni::Tray::icon_name(&tray), "pv_scatto-symbolic");
         ksni::Tray::activate(&mut tray, 0, 0, None);
         for _ in 0..500 {
-            if !launcher.lock().running {
+            if !launcher.busy() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(std::fs::read_to_string(dir.join("args"))?, "region\n");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_tray_carries_the_icon_for_a_panel_without_the_theme_icon() -> Result<()> {
+        let dir = scratch("tray-pixmap")?;
+        std::fs::create_dir_all(&dir)?;
+        let mut tray = tray(&recording_launcher(&dir)?, &dir);
+        tray.pixmaps = icon::pixmaps()?;
+        let sizes: Vec<_> = ksni::Tray::icon_pixmap(&tray)
+            .iter()
+            .map(|icon| icon.width)
+            .collect();
+        assert_eq!(sizes, [16, 22, 32, 48]);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// The radio groups of the Settings menu of `tray`.
+    fn settings_groups(tray: &Tray) -> Result<Vec<RadioGroup<Tray>>> {
+        let MenuItem::Submenu(menu) = tray.settings_menu() else {
+            return Err(anyhow!("the settings menu is not a submenu"));
+        };
+        Ok(menu
+            .submenu
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::RadioGroup(group) => Some(group),
+                _ => None,
+            })
+            .collect())
+    }
+
+    #[test]
+    fn the_settings_menu_writes_each_choice_and_shows_it() -> Result<()> {
+        let dir = scratch("tray-settings")?;
+        std::fs::create_dir_all(&dir)?;
+        let mut tray = tray(&recording_launcher(&dir)?, &dir);
+        let [region, guides] = <[_; 2]>::try_from(settings_groups(&tray)?)
+            .map_err(|_| anyhow!("the settings menu holds not two radio groups"))?;
+        (region.select)(&mut tray, 1, None);
+        (guides.select)(&mut tray, 1, None);
+        let saved = settings::load(&tray.settings_file)?;
+        assert_eq!((saved.region, saved.guides), (OnRelease::Adjust, Tint::Hue));
+        assert_eq!(
+            describe(&[tray.settings_menu()]),
+            [
+                "Settings > Region: capture on release, Region: adjust before capture* | - \
+              | Guide lines: lightness, Guide lines: hue*"
+            ]
+        );
+        (region.select)(&mut tray, 0, None);
+        let saved = settings::load(&tray.settings_file)?;
+        assert_eq!(
+            (saved.region, saved.guides),
+            (OnRelease::Capture, Tint::Hue)
+        );
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_tray_starts_with_the_settings_in_the_file() -> Result<()> {
+        let dir = scratch("tray-read-settings")?;
+        let file = dir.join("settings.conf");
+        assert_eq!(Tray::read_settings(&file), Some(Settings::default()));
+        let mine = Settings {
+            region: OnRelease::Adjust,
+            guides: Tint::Hue,
+        };
+        settings::save(&file, mine)?;
+        assert_eq!(Tray::read_settings(&file), Some(mine));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn unreadable_settings_grey_out_the_choices_and_check_none() -> Result<()> {
+        let dir = scratch("tray-settings-unread")?;
+        std::fs::create_dir_all(&dir)?;
+        let mut tray = tray(&recording_launcher(&dir)?, &dir);
+        tray.settings = None;
+        for group in settings_groups(&tray)? {
+            assert!(group.options.iter().all(|option| !option.enabled));
+            assert!(group.selected >= group.options.len());
+        }
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
@@ -491,6 +559,9 @@ mod tests {
             launcher: Arc::clone(&launcher),
             folder: dir.clone(),
             quit,
+            pixmaps: Vec::new(),
+            settings_file: dir.join("settings.conf"),
+            settings: Some(Settings::default()),
         };
         let MenuItem::Submenu(delay) = tray.delay_menu() else {
             return Err(anyhow!("the delay menu is not a submenu"));
@@ -499,19 +570,7 @@ mod tests {
             return Err(anyhow!("the delay menu holds no radio group"));
         };
         (group.select)(&mut tray, 2, None);
-        let waiter = launcher.start(Mode::Whole(Whole::Window));
-        waiter
-            .context("the capture did not start")?
-            .join()
-            .map_err(|_| anyhow!("the waiter panicked"))?;
-        assert_eq!(
-            std::fs::read_to_string(dir.join("args"))?,
-            "window --delay 5\n"
-        );
-        let again = launcher
-            .start(Mode::Region)
-            .context("the launcher is not free again")?;
-        again.join().map_err(|_| anyhow!("the waiter panicked"))?;
+        assert_eq!(launcher.delay(), 5);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

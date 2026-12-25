@@ -1,5 +1,5 @@
-//! The overlay screen: the frozen image, the dimmed surroundings, the selection with its handles
-//! and size, and the magnifier. It turns pointer and key events into selection inputs.
+//! The overlay screen: the frozen image, the dimmed surroundings, the guide lines through the
+//! pointer, the selection with its handles and size, and the magnifier. It turns pointer and key events into selection inputs.
 
 use eframe::egui::{
     self, ColorImage, Context, CursorIcon, Event, Modifiers, Order, Painter, PointerButton, Pos2,
@@ -14,6 +14,7 @@ use operator_ui_egui::{ActionResult, Palette, Theme};
 use crate::geometry::{Corner, Edge, PixelRect};
 use crate::image::RgbImage;
 
+use super::guides::{self, Lines, Tint};
 use super::layout::{Mapping, beside_rect, handles, hit_test};
 use super::magnifier;
 use super::selection::{Direction, Grab, Handle, Input, Key, Selection, Start, Step};
@@ -29,17 +30,28 @@ pub struct Overlay {
     texture: Option<TextureHandle>,
     selection: Selection,
     toasts: Toasts,
+    /// How the guide lines get their colours; G switches it.
+    tint: Tint,
+    /// The guide lines last worked out.
+    lines: Option<Lines>,
 }
 
 impl Overlay {
-    pub fn new(image: RgbImage, start: Start) -> Self {
+    pub fn new(image: RgbImage, start: Start, tint: Tint) -> Self {
         let selection = Selection::new(image.size(), start);
         Self {
             image,
             texture: None,
             selection,
             toasts: Toasts::default(),
+            tint,
+            lines: None,
         }
+    }
+
+    /// How the guide lines get their colours now.
+    pub fn tint(&self) -> Tint {
+        self.tint
     }
 
     /// The frozen screen.
@@ -92,6 +104,16 @@ impl Overlay {
             {
                 continue;
             }
+            if let Event::Key {
+                key: egui::Key::G,
+                pressed: true,
+                repeat: false,
+                ..
+            } = event
+            {
+                self.tint = self.tint.toggled();
+                continue;
+            }
             // What a press hits depends on the selection the events before it left.
             let shown = self.selection.rect().map(|rect| mapping.rect_of(rect));
             let Some(input) = to_input(event, mapping, shown) else {
@@ -125,11 +147,30 @@ impl Overlay {
         for band in view.subtract(&hole) {
             painter.rect_filled(band, 0.0, palette.overlay_scrim);
         }
+        let hover = ui.ctx().input(|input| input.pointer.hover_pos());
+        if let Some(pos) = hover {
+            // Under the frame, the labels and the magnifier, so the lines never hide them.
+            let key = guides::Key {
+                at: mapping.pixel_at(pos),
+                hole: shown.map(|(rect, _)| rect),
+                tint: self.tint,
+            };
+            let backdrop = guides::Backdrop {
+                image: &self.image,
+                hole: key.hole,
+                scrim: palette.overlay_scrim,
+            };
+            let lines = match self.lines.take() {
+                Some(lines) if lines.key() == key => lines,
+                _ => Lines::new(&backdrop, key),
+            };
+            lines.paint(painter, mapping);
+            self.lines = Some(lines);
+        }
         if let Some((rect, on_screen)) = shown {
             paint_frame(painter, on_screen, self.selection.active_corner(), &palette);
             paint_size(ui, painter, rect, on_screen, &theme);
         }
-        let hover = ui.ctx().input(|input| input.pointer.hover_pos());
         if let Some(pos) = hover {
             let at = mapping.pixel_at(pos);
             let zoom = magnifier::Zoom {

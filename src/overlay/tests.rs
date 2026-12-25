@@ -5,7 +5,8 @@ use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, pos2, vec2}
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use super::selection::{Start, Step};
+use super::guides::Tint;
+use super::selection::{OnRelease, Start, Step};
 use super::view::Overlay;
 use crate::image::RgbImage;
 use crate::test_support::{rect, size};
@@ -28,7 +29,7 @@ fn image(width: u32, height: u32) -> Result<RgbImage> {
 /// `scale` pixels per point.
 fn harness(image: RgbImage, start: Start, points: Vec2, scale: f32) -> Harness<'static, Probe> {
     let probe = Probe {
-        overlay: Overlay::new(image, start),
+        overlay: Overlay::new(image, start, Tint::default()),
         steps: Vec::new(),
     };
     Harness::builder()
@@ -51,7 +52,7 @@ fn harness(image: RgbImage, start: Start, points: Vec2, scale: f32) -> Harness<'
 fn screen() -> Result<Harness<'static, Probe>> {
     Ok(harness(
         image(200, 100)?,
-        Start::Draw,
+        Start::Draw(OnRelease::Adjust),
         vec2(200.0, 100.0),
         1.0,
     ))
@@ -99,6 +100,30 @@ fn show_error(harness: &mut Harness<'_, Probe>, message: &str) {
 fn press(harness: &mut Harness<'_, Probe>, modifiers: Modifiers, key: Key) {
     harness.key_press_modifiers(modifiers, key);
     harness.step();
+}
+
+#[test]
+fn with_capture_on_release_letting_go_of_the_drag_takes_the_selection() -> Result<()> {
+    let start = Start::Draw(OnRelease::Capture);
+    let mut harness = harness(image(200, 100)?, start, vec2(200.0, 100.0), 1.0);
+    drag(&mut harness, pos2(10.0, 10.0), pos2(50.0, 30.0));
+    let want = rect((10, 10), (50, 30));
+    assert_eq!(harness.state().steps, vec![Step::Confirm(want)]);
+    Ok(())
+}
+
+#[test]
+fn g_switches_how_the_guide_lines_get_their_colours() -> Result<()> {
+    let mut harness = screen()?;
+    harness.hover_at(pos2(50.0, 50.0));
+    harness.step();
+    assert_eq!(harness.state().overlay.tint(), Tint::Lightness);
+    press(&mut harness, Modifiers::NONE, Key::G);
+    assert_eq!(harness.state().overlay.tint(), Tint::Hue);
+    press(&mut harness, Modifiers::NONE, Key::G);
+    assert_eq!(harness.state().overlay.tint(), Tint::Lightness);
+    assert!(harness.state().steps.is_empty());
+    Ok(())
 }
 
 #[test]
@@ -194,7 +219,12 @@ fn dragging_the_inside_moves_the_selection() -> Result<()> {
 
 #[test]
 fn on_a_scale_two_screen_the_selection_counts_device_pixels() -> Result<()> {
-    let mut harness = harness(image(400, 200)?, Start::Draw, vec2(200.0, 100.0), 2.0);
+    let mut harness = harness(
+        image(400, 200)?,
+        Start::Draw(OnRelease::Adjust),
+        vec2(200.0, 100.0),
+        2.0,
+    );
     drag(&mut harness, pos2(10.0, 10.0), pos2(50.0, 30.0));
     assert_eq!(
         harness.state().overlay.selection(),

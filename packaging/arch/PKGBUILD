@@ -22,6 +22,7 @@ makedepends=('cargo' 'git')
 provides=("$_name")
 conflicts=("$_name")
 options=('!lto' '!debug')
+install=pv_scatto.install
 source=("$_name::git+${PV_SCATTO_REPO:-https://github.com/pavver/pv_scatto.git}")
 sha256sums=('SKIP')
 
@@ -58,6 +59,9 @@ package() {
     "$pkgdir/usr/share/applications/pv_scatto.desktop"
   # The tray app starts with the session.
   install -Dm644 packaging/pv_scatto.desktop "$pkgdir/etc/xdg/autostart/pv_scatto.desktop"
+  install -Dm644 assets/pv_scatto.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/pv_scatto.svg"
+  install -Dm644 assets/pv_scatto-symbolic.svg \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/pv_scatto-symbolic.svg"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
 }

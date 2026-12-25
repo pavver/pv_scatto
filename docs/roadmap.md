@@ -14,10 +14,13 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Active window, with or without decoration and shadow | M1 | 🔬 (`pv_scatto window`: with title bar, no shadow, run live; the choice ⬜) |
 | Pick a window or monitor with a click | M1 | 🔬 (`pv_scatto pick`: a window, Esc cancels; monitor ⬜) |
 | Rectangular region | M1 | 🔬 (`pv_scatto region`: frozen screen, 8 handles, keyboard, magnifier; behaviour tests and the live end-to-end run pass on one 1920x1080 monitor at scale 1) |
+| Region taken on mouse release, or adjusted before capture (user request, 2026-12-25) | M1 | 🔬 (`region = instant` by default, `adjust` keeps handles and Enter; Settings in the tray; behaviour tests) |
 | Freehand region | M1 | ⬜ |
 | Fixed-size region, customizable standard sizes, Shift+arrows to resize | M1 | 🔬 (`pv_scatto fixed W H`, five sizes in the tray; custom sizes ⬜) |
 | Objects and menus (controls, multi-level menus) | Later | ⬜ (KWin exposes windows, not controls; menus are popups and can be captured as windows) |
 | Several windows or objects in one capture (Ctrl) | M4 | ⬜ |
+| Full-screen guide lines through the pointer, contrasting with every pixel under them (user request, 2026-12-25) | M1 | 🔬 (APCA Lc 60, by lightness or by hue, G switches; behaviour tests) |
+| Visual feedback when a capture is taken (a short flash or shrink-to-corner animation of the captured area; optional shutter sound), like FastStone (user request, 2026-12-25) | M1 | ⬜ |
 | Repeat last capture | M1 | 🔬 (`pv_scatto repeat`: the same area, or the same whole capture) |
 | Delay before capture with a countdown | M1 | 🔬 (`--delay SECONDS`, a notification counts down) |
 | Auto capture at intervals | M5 | ⬜ |
@@ -49,14 +52,15 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
-| Tray icon with capture menu | M1 | 🔬 (StatusNotifierItem, single instance, every function listed, planned ones greyed out) |
+| Tray icon with capture menu | M1 | 🔬 (StatusNotifierItem with its own icon, single instance, every function listed, planned ones greyed out; a new capture replaces a running one) |
 | Global hotkeys for every capture mode and tool | M1 | 🔬 (XDG GlobalShortcuts portal, FastStone defaults; not run live yet) |
 | Floating capture toolbar | M1 | ⬜ |
 | Toolbar: choose visible buttons, bigger buttons, lock position, auto-hide at the top edge, hotkey to show it | M4 | ⬜ |
 | Output selector on the toolbar (editor, clipboard, file, …) | M1 | ⬜ |
 | Open file in the editor, drag and drop images onto the toolbar | M3 | ⬜ |
 | Reset toolbar position to the primary screen | M1 | ⬜ |
-| Start with the session, start minimized to tray | M1 | 🔬 (`pv_scatto install` writes the XDG autostart entry; the app has no window to minimize) |
+| Start with the session, start minimized to tray | M1 | 🔬 (the package ships `/etc/xdg/autostart`, `pv_scatto install` writes the user entry; the app has no window to minimize) |
+| Restart the tray by itself after a package upgrade (**new**) | M1 | 🔬 (re-execs a replaced executable; run live on a private bus) |
 
 ## 4. Editor and annotation
 
@@ -157,7 +161,7 @@ There is no video editor.
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
-| Settings window with reset and apply | M1 | ⬜ |
+| Settings window with reset and apply | M1 | ⬜ (`~/.config/pv_scatto/settings.conf` and a Settings submenu in the tray for now) |
 | UI languages: English and Ukrainian first | M1 | ⬜ |
 | Dark and light theme (Operator UI) | M1 | ⬜ |
 | KDE Plasma on Wayland | M1 | 🔬 |

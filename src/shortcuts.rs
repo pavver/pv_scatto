@@ -13,8 +13,8 @@ use zbus::{Connection, Message, Proxy, Variant};
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant};
 
 use crate::install::APP_ID;
+use crate::launcher::Launcher;
 use crate::mode::{FIXED_SIZE, Mode, Whole};
-use crate::tray::Launcher;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";

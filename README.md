@@ -19,10 +19,17 @@ KDE Plasma on Wayland is supported first; other desktops will follow behind a ca
 ## Tray and hotkeys
 
 `pv_scatto` with no command (or `pv_scatto tray`) stays in the tray.
-Its menu lists every function: the capture modes, fixed sizes, repeat, a delay (none, 3, 5 or 10 seconds), the screenshot folder and Quit; planned functions are greyed out.
+Its menu lists every function: the capture modes, fixed sizes, repeat, a delay (none, 3, 5 or 10 seconds), Settings, the screenshot folder and Quit; planned functions are greyed out.
 A left click on the icon captures a region.
 Only one tray runs per session: launching it again prints `pv_scatto is already running in the tray` and exits.
 Each capture runs as its own `pv_scatto <mode>` process; a failed one shows a notification.
+A new capture request stops the running capture and starts: a forgotten overlay or pick never blocks the hotkeys.
+While KWin waits for a window to be picked (Shift+Print), it takes every key and click itself, hotkeys included, until you click a window, or cancel with Esc or a right click.
+
+When its executable is replaced on disk, as a package upgrade does, the running tray restarts itself into the new version within a few seconds (after the running capture ends), so the icon and the hotkeys come back without logging out.
+
+The icon is `assets/pv_scatto.svg` (full colour: the desktop entry and notifications) and `assets/pv_scatto-symbolic.svg` (the tray: brackets in the panel's text colour around an amber shutter).
+The tray also carries `assets/pv_scatto-{16,22,32,48}.png`, so the icon shows when the icon theme has no pv_scatto icon; `scripts/render-icons.sh` renders them from the SVG.
 
 Global hotkeys come through the XDG GlobalShortcuts portal, which KDE Plasma 6 implements.
 pv_scatto asks for FastStone Capture's defaults:
@@ -40,7 +47,7 @@ Change them in System Settings > Keyboard > Shortcuts, under pv_scatto.
 The portal knows pv_scatto only through its desktop entry `pv_scatto.desktop`: the package installs it, and `pv_scatto install` writes it for a build run from the source tree.
 Spectacle holds Print (launch Spectacle) and Shift+Print (full screen) by default, and a key another app holds stays unassigned for pv_scatto: clear it under Spectacle in the same settings page, then set it for pv_scatto.
 
-`pv_scatto install` writes `~/.local/share/applications/pv_scatto.desktop` and `~/.config/autostart/pv_scatto.desktop`, both running the binary it was started from, so the tray starts with the session.
+`pv_scatto install` writes `~/.local/share/applications/pv_scatto.desktop` and `~/.config/autostart/pv_scatto.desktop`, both running the binary it was started from, so the tray starts with the session, and the two icons into `~/.local/share/icons/hicolor/scalable/apps/`.
 To stop that, delete the autostart file.
 
 ## Capture modes
@@ -70,6 +77,17 @@ A translucent window comes out composited onto black.
 * Ctrl+Z or a right click discards the selection; a right click with no selection or Esc cancels, which saves nothing, prints nothing and exits with status 0;
 * Enter or a double click inside takes the selection.
 
+A crosshair pointer and two guide lines, one row and one column of physical pixels across the whole monitor, mark where the pointer is.
+Every pixel of a line is worked out from the colour under it to reach an APCA lightness contrast (Lc) of 60, in one of two ways: `lightness` keeps the hue and makes it lighter or darker, `hue` keeps the lightness and turns the hue, falling back to lighter or darker where no hue is enough (greys, many mid-tones).
+G switches between the two while selecting; the default is set by Settings > Guide lines in the tray, or `guides = lightness` / `guides = hue` in `~/.config/pv_scatto/settings.conf`.
+
+By default the region is taken as soon as the mouse button is released after drawing it.
+A click that does not move, or a drag that selects less than 4 x 4 pixels, is taken for a slipped click: nothing is selected and the overlay keeps waiting.
+To adjust the region before taking it, as described above, choose Settings > Region: adjust before capture in the tray, or put `region = adjust` in `~/.config/pv_scatto/settings.conf` (`region = instant` is the default).
+The settings file holds `key = value` lines (`#` starts a comment); a damaged file stops only `region` and `fixed`, and the error names the line.
+If saving fails, the drawn region stays to adjust, and Enter tries again.
+The fixed frame always waits for Enter or a double click.
+
 `fixed W H` starts with a W x H frame in the middle of the frozen monitor: a click moves its centre there, dragging moves it, arrows move it by 1 px, Shift+arrows resize it, Enter or a double click takes it, and Esc or a right click cancels.
 
 The capture is saved to `~/Pictures/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.png` and copied to the clipboard as PNG; the command prints the path.
@@ -92,6 +110,10 @@ scripts/repackage.sh
 
 It runs `makepkg` in `target/pkgbuild/` and installs the result with `sudo pacman -U`.
 Uncommitted changes are not packaged.
+
+The package installs the binary, the desktop entry, the icons under `/usr/share/icons/hicolor/scalable/apps/` and `/etc/xdg/autostart/pv_scatto.desktop`.
+After the first install pv_scatto starts in the tray at the next login, or now from the application menu; it asks for its hotkeys when it starts.
+After an upgrade the running tray restarts itself into the new version.
 
 ## License
 

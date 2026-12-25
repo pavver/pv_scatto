@@ -126,6 +126,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "apca-w3"
+version = "0.1.0"
+source = "git+https://github.com/pavver/apca-w3#b62d3b62ade2ef76c83dc9686d067c4e941fcfd1"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "arboard"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2131,6 +2139,7 @@ name = "pv_scatto"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "apca-w3",
  "chrono",
  "clap",
  "dirs",

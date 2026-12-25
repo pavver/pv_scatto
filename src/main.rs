@@ -10,7 +10,7 @@ use pv_scatto::export::Export;
 use pv_scatto::geometry::Size;
 use pv_scatto::mode::{Mode, Whole};
 use pv_scatto::overlay::Outcome;
-use pv_scatto::{capture, clipboard, install, save, state, tray};
+use pv_scatto::{capture, clipboard, install, save, settings, tray};
 
 #[derive(Parser)]
 #[command(
@@ -104,7 +104,7 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<()> {
     match command {
-        Command::Tray => tray::run(exe()?, save::screenshot_dir()?),
+        Command::Tray => tray::run(exe()?, save::screenshot_dir()?, settings::settings_file()?),
         Command::Capture(capture) => {
             let (mode, delay) = capture.mode()?;
             take(mode, delay)
@@ -121,7 +121,7 @@ fn exe() -> Result<PathBuf> {
 /// Runs one capture; prints the saved path for scripts, and nothing when cancelled.
 fn take(mode: Mode, delay: u32) -> Result<()> {
     let export = Export::new(save::screenshot_dir()?, exe()?);
-    let outcome = capture::run(mode, delay, export, &state::state_file()?)?;
+    let outcome = capture::run(mode, delay, export, &capture::Files::user()?)?;
     if let Outcome::Saved { path, .. } = outcome {
         println!("{}", path.display());
     }
@@ -129,8 +129,7 @@ fn take(mode: Mode, delay: u32) -> Result<()> {
 }
 
 fn install_entries() -> Result<()> {
-    let (applications, autostart) = install::user_folders()?;
-    for file in install::install(&exe()?, &applications, &autostart)? {
+    for file in install::install(&exe()?, &install::user_folders()?)? {
         println!("{}", file.display());
     }
     Ok(())

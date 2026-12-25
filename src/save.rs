@@ -79,6 +79,15 @@ pub fn replace(file: &Path, contents: &[u8]) -> Result<()> {
     std::fs::rename(&partial, file).with_context(|| format!("cannot replace {}", file.display()))
 }
 
+/// The text of `file`; none when it does not exist.
+pub fn read_if_present(file: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("cannot read {}", file.display())),
+    }
+}
+
 /// Creates the first name for `stamp` in `dir` that does not exist yet.
 fn create_free(dir: &Path, stamp: &str) -> Result<(PathBuf, File)> {
     for attempt in 0..MAX_ATTEMPTS {
@@ -113,6 +122,20 @@ mod tests {
     use super::*;
     use crate::geometry::Size;
     use crate::test_support::scratch;
+
+    #[test]
+    fn a_file_is_read_when_present_and_a_folder_is_an_error() -> Result<()> {
+        let dir = scratch("read-if-present")?;
+        fs::create_dir_all(&dir)?;
+        let file = dir.join("settings.conf");
+        assert_eq!(read_if_present(&file)?, None);
+        fs::write(&file, "text")?;
+        assert_eq!(read_if_present(&file)?, Some("text".to_owned()));
+        let error = read_if_present(&dir).err().map(|e| e.to_string());
+        assert_eq!(error, Some(format!("cannot read {}", dir.display())));
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
 
     #[test]
     fn the_stamp_is_date_and_time_with_dashes() -> Result<()> {

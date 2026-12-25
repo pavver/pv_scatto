@@ -98,11 +98,25 @@ enum State {
     },
 }
 
+/// What releasing the button after drawing a selection does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnRelease {
+    /// Takes the selection at once.
+    #[default]
+    Capture,
+    /// Leaves it to adjust and confirm.
+    Adjust,
+}
+
+/// A drawn selection under this many pixels both ways is a click that slipped, not a selection,
+/// when the release takes it.
+const SLIPPED_CLICK: u32 = 4;
+
 /// How a selection starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
-    /// Empty, for the user to draw.
-    Draw,
+    /// Empty, for the user to draw; then as the release says.
+    Draw(OnRelease),
     /// A frame of this size, centred, for the user to position.
     Fixed(Size),
 }
@@ -110,7 +124,7 @@ pub enum Start {
 /// Whether the user draws the selection or positions a frame of a given size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    Drawn,
+    Drawn(OnRelease),
     /// The frame is always there: it cannot be discarded, and a press outside moves it.
     Fixed,
 }
@@ -126,9 +140,9 @@ pub struct Selection {
 impl Selection {
     pub fn new(bounds: Size, start: Start) -> Self {
         match start {
-            Start::Draw => Self {
+            Start::Draw(on_release) => Self {
                 bounds,
-                kind: Kind::Drawn,
+                kind: Kind::Drawn(on_release),
                 state: State::Empty,
             },
             Start::Fixed(size) => Self::fixed(bounds, size),
@@ -187,7 +201,7 @@ impl Selection {
             Input::DoubleClick(at) => return self.double_click(at),
             Input::Press { at, grab } => self.press(at, grab),
             Input::Move(to) => self.move_to(to),
-            Input::Release => self.release(),
+            Input::Release => return self.release(),
         }
         Step::Continue
     }
@@ -197,7 +211,7 @@ impl Selection {
             return Step::Cancel;
         }
         if key == Key::Undo {
-            if self.kind == Kind::Drawn {
+            if matches!(self.kind, Kind::Drawn(_)) {
                 self.state = State::Empty;
             }
             return Step::Continue;
@@ -287,16 +301,13 @@ impl Selection {
         }
     }
 
-    fn release(&mut self) {
+    /// Ends a press: finishes the drawing or the adjusting.
+    fn release(&mut self) -> Step {
+        if let State::Drawing { anchor, current } = self.state {
+            return self.finish_drawing(anchor, current);
+        }
         self.state = match self.state {
             State::Pressed { kept, .. } => kept.map_or(State::Empty, State::Chosen),
-            State::Drawing { anchor, current } => {
-                let rect = PixelRect::spanning(anchor, current);
-                State::Chosen(Chosen {
-                    rect,
-                    corner: rect.nearest_corner(current),
-                })
-            }
             State::Adjusting {
                 from,
                 grab,
@@ -313,6 +324,25 @@ impl Selection {
             }),
             other => other,
         };
+        Step::Continue
+    }
+
+    /// Ends drawing from `anchor` to `current`: a selection taken on release is confirmed, and
+    /// one too small to mean it is dropped.
+    fn finish_drawing(&mut self, anchor: Pixel, current: Pixel) -> Step {
+        let rect = PixelRect::spanning(anchor, current);
+        let slipped = rect.width() < SLIPPED_CLICK && rect.height() < SLIPPED_CLICK;
+        let chosen = State::Chosen(Chosen {
+            rect,
+            corner: rect.nearest_corner(current),
+        });
+        let (state, step) = match self.kind {
+            Kind::Drawn(OnRelease::Capture) if slipped => (State::Empty, Step::Continue),
+            Kind::Drawn(OnRelease::Capture) => (chosen, Step::Confirm(rect)),
+            Kind::Drawn(OnRelease::Adjust) | Kind::Fixed => (chosen, Step::Continue),
+        };
+        self.state = state;
+        step
     }
 }
 
@@ -410,7 +440,7 @@ mod tests {
 
     /// A selection drawn from (10, 10) to (20, 15).
     fn drawn() -> Selection {
-        let mut selection = Selection::new(bounds(), Start::Draw);
+        let mut selection = Selection::new(bounds(), Start::Draw(OnRelease::Adjust));
         run(
             &mut selection,
             &[
@@ -432,7 +462,7 @@ mod tests {
 
     #[test]
     fn the_rectangle_follows_the_pointer_while_drawing() {
-        let mut selection = Selection::new(bounds(), Start::Draw);
+        let mut selection = Selection::new(bounds(), Start::Draw(OnRelease::Adjust));
         selection.apply(press(30, 30));
         selection.apply(Input::Move(px(25, 40)));
         assert_eq!(selection.rect(), Some(rect((25, 30), (30, 40))));
@@ -443,7 +473,7 @@ mod tests {
 
     #[test]
     fn a_click_without_moving_draws_nothing() {
-        let mut selection = Selection::new(bounds(), Start::Draw);
+        let mut selection = Selection::new(bounds(), Start::Draw(OnRelease::Adjust));
         run(
             &mut selection,
             &[press(5, 5), Input::Move(px(5, 5)), Input::Release],
@@ -453,7 +483,7 @@ mod tests {
 
     #[test]
     fn coming_back_to_the_start_pixel_selects_one_pixel() {
-        let mut selection = Selection::new(bounds(), Start::Draw);
+        let mut selection = Selection::new(bounds(), Start::Draw(OnRelease::Adjust));
         run(
             &mut selection,
             &[
@@ -464,6 +494,99 @@ mod tests {
             ],
         );
         assert_eq!(selection.rect(), Some(rect((5, 5), (5, 5))));
+    }
+
+    fn instant() -> Selection {
+        Selection::new(bounds(), Start::Draw(OnRelease::Capture))
+    }
+
+    #[test]
+    fn capture_on_release_takes_the_drawn_rectangle_when_the_button_goes_up() {
+        let steps = run(
+            &mut instant(),
+            &[press(10, 10), Input::Move(px(20, 15)), Input::Release],
+        );
+        let want = rect((10, 10), (20, 15));
+        assert_eq!(steps.last(), Some(&Step::Confirm(want)));
+        assert!(steps[..2].iter().all(|step| *step == Step::Continue));
+    }
+
+    #[test]
+    fn capture_on_release_ignores_a_click_and_a_slipped_click() {
+        let mut selection = instant();
+        let click = [press(5, 5), Input::Release];
+        let slipped = [press(5, 5), Input::Move(px(7, 6)), Input::Release];
+        for inputs in [&click[..], &slipped[..]] {
+            assert_eq!(run(&mut selection, inputs).last(), Some(&Step::Continue));
+            assert_eq!(selection.rect(), None, "{inputs:?}");
+        }
+        let wide = [press(5, 5), Input::Move(px(8, 5)), Input::Release];
+        assert_eq!(
+            run(&mut selection, &wide).last(),
+            Some(&Step::Confirm(rect((5, 5), (8, 5))))
+        );
+        let tall = [press(5, 5), Input::Move(px(5, 8)), Input::Release];
+        assert_eq!(
+            run(&mut selection, &tall).last(),
+            Some(&Step::Confirm(rect((5, 5), (5, 8))))
+        );
+    }
+
+    #[test]
+    fn capture_on_release_keeps_the_selection_to_adjust_after_a_failed_delivery() {
+        let mut selection = instant();
+        run(
+            &mut selection,
+            &[press(10, 10), Input::Move(px(20, 15)), Input::Release],
+        );
+        assert_eq!(selection.rect(), Some(rect((10, 10), (20, 15))));
+        let grab = Some(Grab::Body);
+        let steps = run(
+            &mut selection,
+            &[
+                Input::Press {
+                    at: px(12, 12),
+                    grab,
+                },
+                Input::Move(px(13, 12)),
+                Input::Release,
+                key(Key::Confirm),
+            ],
+        );
+        let moved = rect((11, 10), (21, 15));
+        assert_eq!(
+            steps,
+            [
+                Step::Continue,
+                Step::Continue,
+                Step::Continue,
+                Step::Confirm(moved)
+            ]
+        );
+    }
+
+    #[test]
+    fn adjust_before_capture_waits_for_a_confirm_after_the_release() {
+        let mut selection = Selection::new(bounds(), Start::Draw(OnRelease::Adjust));
+        let steps = run(
+            &mut selection,
+            &[
+                press(5, 5),
+                Input::Move(px(7, 6)),
+                Input::Release,
+                key(Key::Confirm),
+            ],
+        );
+        let want = rect((5, 5), (7, 6));
+        assert_eq!(
+            steps,
+            [
+                Step::Continue,
+                Step::Continue,
+                Step::Continue,
+                Step::Confirm(want)
+            ]
+        );
     }
 
     #[test]
@@ -647,7 +770,7 @@ mod tests {
 
     #[test]
     fn enter_confirms_a_finished_selection_only() {
-        let mut empty = Selection::new(bounds(), Start::Draw);
+        let mut empty = Selection::new(bounds(), Start::Draw(OnRelease::Adjust));
         assert_eq!(empty.apply(key(Key::Confirm)), Step::Continue);
         let mut selection = drawn();
         assert_eq!(
@@ -672,7 +795,7 @@ mod tests {
     #[test]
     fn escape_cancels_at_any_time() {
         assert_eq!(
-            Selection::new(bounds(), Start::Draw).apply(key(Key::Cancel)),
+            Selection::new(bounds(), Start::Draw(OnRelease::Adjust)).apply(key(Key::Cancel)),
             Step::Cancel
         );
         assert_eq!(drawn().apply(key(Key::Cancel)), Step::Cancel);
@@ -692,7 +815,7 @@ mod tests {
 
     #[test]
     fn keys_wait_while_the_button_is_down() {
-        let mut selection = Selection::new(bounds(), Start::Draw);
+        let mut selection = Selection::new(bounds(), Start::Draw(OnRelease::Adjust));
         run(&mut selection, &[press(10, 10), Input::Move(px(20, 20))]);
         assert_eq!(selection.apply(key(Key::Confirm)), Step::Continue);
         selection.apply(arrow(Direction::Right, false));

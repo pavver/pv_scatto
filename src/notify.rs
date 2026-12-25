@@ -11,7 +11,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use zbus::{Connection, Variant};
 
-use crate::install::{APP_ID, ICON};
+use crate::icon::ICON;
+use crate::install::APP_ID;
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";

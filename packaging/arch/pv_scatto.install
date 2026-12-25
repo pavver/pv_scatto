@@ -1,0 +1,11 @@
+# pacman runs these as root, outside the user's session: they only print what happens next.
+
+post_install() {
+  echo ':: pv_scatto starts in the tray at your next login (/etc/xdg/autostart/pv_scatto.desktop).'
+  echo ':: To start it now, open pv_scatto from the application menu.'
+  echo ':: Its hotkeys can be changed in System Settings > Keyboard > Shortcuts > pv_scatto.'
+}
+
+post_upgrade() {
+  echo ':: A running pv_scatto tray restarts itself into the new version within a few seconds.'
+}

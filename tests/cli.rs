@@ -186,13 +186,23 @@ fn install_writes_the_entries_into_the_xdg_folders_and_prints_them() -> Result<(
         .env("XDG_CONFIG_HOME", &config);
     let output = run(command, b"")?;
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let icons = data.join("icons/hicolor/scalable/apps");
     let files = [
         data.join("applications/pv_scatto.desktop"),
         config.join("autostart/pv_scatto.desktop"),
+        icons.join("pv_scatto.svg"),
+        icons.join("pv_scatto-symbolic.svg"),
     ];
-    let printed = format!("{}\n{}\n", files[0].display(), files[1].display());
+    let printed: String = files.iter().map(|f| format!("{}\n", f.display())).collect();
     assert_eq!(text(&output.stdout), printed);
-    for file in &files {
+    for file in &files[2..] {
+        assert!(
+            std::fs::read_to_string(file)?.starts_with("<svg "),
+            "{}",
+            file.display()
+        );
+    }
+    for file in &files[..2] {
         let entry = std::fs::read_to_string(file)?;
         assert!(entry.contains(&format!("\nExec={BINARY}\n")), "{entry}");
     }

@@ -1,6 +1,7 @@
 //! The selection overlay: a borderless fullscreen window showing the frozen screen at 1:1, where
 //! the user selects a rectangle; a confirmed selection is delivered before the window closes.
 
+pub mod guides;
 pub mod layout;
 pub mod magnifier;
 pub mod selection;
@@ -22,6 +23,7 @@ use crate::geometry::PixelRect;
 use crate::image::RgbImage;
 use crate::install::APP_ID;
 
+use guides::Tint;
 use selection::{Start, Step};
 use view::Overlay;
 
@@ -42,9 +44,9 @@ type Slot = Rc<RefCell<Option<Result<Outcome>>>>;
 /// Shows the overlay over `image`, its selection starting as `start`, until the user confirms or
 /// cancels; `export` delivers a confirmed selection. A cancel after a failed delivery returns
 /// that failure.
-pub fn run(image: RgbImage, start: Start, export: Export) -> Result<Outcome> {
+pub fn run(image: RgbImage, start: Start, tint: Tint, export: Export) -> Result<Outcome> {
     let slot: Slot = Rc::default();
-    let app = App::new(image, start, export, Rc::clone(&slot));
+    let app = App::new(image, start, tint, export, Rc::clone(&slot));
     eframe::run_native(
         APP_ID,
         native_options(),
@@ -85,9 +87,9 @@ struct App {
 }
 
 impl App {
-    fn new(image: RgbImage, start: Start, export: Export, slot: Slot) -> Self {
+    fn new(image: RgbImage, start: Start, tint: Tint, export: Export, slot: Slot) -> Self {
         Self {
-            overlay: Overlay::new(image, start),
+            overlay: Overlay::new(image, start, tint),
             export,
             failure: None,
             slot,
@@ -150,6 +152,7 @@ impl eframe::App for App {
 #[cfg(test)]
 mod app_tests {
     use super::*;
+    use crate::overlay::selection::OnRelease;
     use crate::test_support::{Stub, rect, scratch, scratch_path, size, stub_server};
 
     /// An app over a 4x4 image saving into the scratch folder `dir`, and its result slot.
@@ -157,7 +160,16 @@ mod app_tests {
         let image = RgbImage::new(size(4, 4), vec![7; 48])?;
         let export = Export::new(scratch(dir)?, stub_server(server)?);
         let slot: Slot = Rc::default();
-        Ok((App::new(image, Start::Draw, export, Rc::clone(&slot)), slot))
+        Ok((
+            App::new(
+                image,
+                Start::Draw(OnRelease::Adjust),
+                Tint::default(),
+                export,
+                Rc::clone(&slot),
+            ),
+            slot,
+        ))
     }
 
     fn remove(dir: &str) -> Result<()> {
