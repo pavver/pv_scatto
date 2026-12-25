@@ -189,6 +189,16 @@ are saved under `out/`. `--at X Y` first moves the pointer (with fake-input).
   The smooth axis sign of the portal is the opposite of fake-input here, so the real app must calibrate the direction (scroll, compare frames, flip the sign if the content moved the wrong way) instead of trusting the sign.
 * The portal also shows a "Remote control started" notification on every session, which would end up in a screenshot taken right after.
 
+### Sticky header in a browser (checked by the lead with the user, 2026-12-25)
+
+* Page: a product page on a real site in a Chromium-based browser, with a sticky block on top (announcement bar, logo bar, breadcrumbs, filter buttons, about 190 logical pixels high).
+* fake-input, 5 clicks down: 23.58% of pixels changed, and the changed bounding box starts at `y = 323`, right below the sticky block.
+  Everything above stays pixel-identical between frames, so a sticky header shows up as rows that never change while the content moves.
+  This is the signal the stitcher can use: rows that are identical in two frames with a non-zero content shift are fixed chrome; keep them once (top of the first frame) and stitch only the moving band.
+* A second trap: a floating "back to top" button appeared in the lower part of the page after scrolling.
+  Floating elements that appear or move during scrolling would be repeated too; the stitcher should prefer the moving band's content from where it matches the overlap, and could mask small regions that do not follow the content shift.
+* 5 wheel clicks moved the content by more than a screen-height of short sections, so the step must be small enough to keep an overlap between frames (or adapt: scroll, measure the shift, reduce clicks if no overlap is found).
+
 ### Sticky headers
 
 The first fake-input test scrolled Claude Code's TUI in Konsole and a sticky
