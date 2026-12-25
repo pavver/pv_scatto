@@ -1,0 +1,61 @@
+# Maintainer: pavver <https://github.com/pavver>
+# Builds the latest commit of pv_scatto. scripts/repackage.sh builds it from the local checkout instead
+# by setting PV_SCATTO_REPO.
+
+pkgname=pv_scatto-git
+_name=pv_scatto
+pkgver=0
+pkgrel=1
+pkgdesc='Screenshot tool for KDE Plasma on Wayland, inspired by FastStone Capture'
+arch=('x86_64')
+url='https://github.com/pavver/pv_scatto'
+license=('MIT OR Apache-2.0')
+depends=(
+  'gcc-libs'
+  'glibc'
+  'kwin'
+  'libglvnd'
+  'libxkbcommon'
+  'wayland'
+)
+makedepends=('cargo' 'git')
+provides=("$_name")
+conflicts=("$_name")
+options=('!lto' '!debug')
+source=("$_name::git+${PV_SCATTO_REPO:-https://github.com/pavver/pv_scatto.git}")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "$_name"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$_name"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$_name"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$_name"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # The end-to-end check drives the live desktop, so the package runs the library and CLI tests only.
+  cargo test --frozen --release --lib --test cli
+}
+
+package() {
+  cd "$_name"
+  install -Dm755 target/release/pv_scatto "$pkgdir/usr/bin/pv_scatto"
+  install -Dm644 packaging/pv_scatto.desktop \
+    "$pkgdir/usr/share/applications/pv_scatto.desktop"
+  install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+}

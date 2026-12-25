@@ -6,6 +6,7 @@ Not here: the Operator Design System components (a git dependency) and the featu
 
 - `docs/` - the roadmap and the findings of the prototype
 - `examples/` - dev-only tools run by hand against a live session
-- `packaging/` - desktop entry template for packages
+- `packaging/` - the desktop entry and the Arch Linux PKGBUILD
+- `scripts/` - developer scripts: build and install the local pacman package
 - `src/` - the application crate: library modules and the `pv_scatto` command
 - `tests/` - integration tests of the built `pv_scatto` command: its error messages and exit codes

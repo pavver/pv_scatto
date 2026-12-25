@@ -40,6 +40,18 @@ If the file was saved but the clipboard failed, the message names the saved file
 
 Findings so far are in [docs/prototype-findings.md](docs/prototype-findings.md); the full feature plan is in [docs/roadmap.md](docs/roadmap.md).
 
+## Install on Arch Linux
+
+`packaging/arch/PKGBUILD` builds the package `pv_scatto-git` from the latest commit on GitHub.
+To build and install the last commit of a local checkout instead:
+
+```sh
+scripts/repackage.sh
+```
+
+It runs `makepkg` in `target/pkgbuild/` and installs the result with `sudo pacman -U`.
+Uncommitted changes are not packaged.
+
 ## License
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.

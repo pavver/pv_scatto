@@ -1,17 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=pv_scatto
-Comment=Screenshot tool (prototype)
-# Exec must be the absolute path of the binary. Older KWin versions matched the
-# caller's /proc/<pid>/exe against this path before granting the restricted
-# interfaces listed below. For a dev build, replace with e.g.
-# /home/<user>/rust/pv_scatto/target/release/pv_scatto
-Exec=/usr/bin/pv_scatto
+GenericName=Screenshot Tool
+Comment=Capture the screen, a window or a region
+Exec=pv_scatto
 Icon=applets-screenshooter
 Terminal=false
 Categories=Utility;Graphics;
-NoDisplay=true
-# Not required on KWin 6.8 for unsandboxed apps (see docs/prototype-findings.md),
-# kept for older KWin releases and for parity with Spectacle.
-X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
-X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
+Keywords=screenshot;capture;screen;
