@@ -234,3 +234,15 @@ static or sticky bands out, for example by comparing rows between frames.
 4. Handle translucent windows with an option to flatten onto a solid colour.
 5. Never abandon a `CaptureInteractive` call (KWin keeps pick mode on).
    Better still, build our own window picker on top of window geometry.
+
+## 7. Scrolling capture: decided behaviour
+
+Agreed with the user on 2026-12-25:
+
+* **Start from the top by default.** Before capturing, scroll up fast until two consecutive frames are identical (the top is reached), and only then capture while scrolling down step by step. The result never starts in the middle of a page.
+  * Scroll up with large wheel steps, since no frames are kept on the way up; check the frame after each burst.
+  * The `Home` key (fake-input can send keys) is a faster alternative, but in a focused text field it only moves the caret, so wheel scrolling stays the reliable path and `Home` is at most a first try.
+  * Cap the upward scroll (time or number of bursts) for feeds that load more content at the top (chats), and then start from wherever it stopped.
+* **Option "from the current position"** for long feeds and chats where the top is far away or endless.
+* **Remember the clicks sent upward** so the app can offer to scroll the window back to where the user was.
+* Stop at the bottom when a frame no longer changes after a scroll step, or at a user-set maximum height.
