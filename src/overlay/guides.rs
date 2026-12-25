@@ -6,17 +6,19 @@
 //! contrast (`apca-w3`) reaches [`TARGET_LC`], in one of two ways the user picks, a [`Tint`]:
 //! * lightness: keep the hue and saturation and move only the HSL lightness, towards white or
 //!   black, whichever can stand out more, to the nearest lightness that is enough;
-//! * hue: keep the saturation and lightness and turn the hue, in steps, to the nearest hue that
-//!   is enough; APCA measures lightness, so greys and many colours reach no hue that is enough,
-//!   and those fall back to the lightness way.
+//! * hue: keep the saturation and lightness and turn the hue, in steps both ways, to the nearest
+//!   hue that is enough; APCA measures lightness, so greys and many colours reach no hue that is
+//!   enough, and those take the hue that stood out most and move its lightness the same way.
 //!
 //! HSL rather than OKLCH: every HSL colour lies inside sRGB, so no step needs gamut clipping, and
 //! the lightness ends are exactly black and white. Raising HSL lightness raises every channel, so
-//! the contrast grows steadily on the way and a bisection finds the nearest lightness. Along a
+//! the contrast grows steadily on the way and a bisection finds the nearest lightness. Every sRGB
+//! colour reaches the target against white or black, so the search always has an end. Along a
 //! line the previous pixel's colour is kept while it is still enough, which leaves long runs of
-//! one colour; each run is one rectangle of one mesh.
+//! one colour; each run is one rectangle of one mesh. The magnifier colours its crosshair, cell by
+//! cell, the same way.
 
-use eframe::egui::{Color32, Mesh, Painter, Shape};
+use eframe::egui::{Color32, Mesh, Painter, Rect, Shape};
 
 use crate::geometry::{Pixel, PixelRect, Size};
 use crate::image::RgbImage;
@@ -26,14 +28,10 @@ use super::layout::Mapping;
 const BLACK: [u8; 3] = [0, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
 
-/// The APCA lightness contrast every guide pixel needs. APCA asks Lc 60 for fluent text and
-/// fine detail; a line one pixel wide is such a detail, and more would turn most lines plain
-/// white or black. Light mid-greys (about 155 to 172) cannot reach it at all and get white or
-/// black, the most there is.
-pub const TARGET_LC: f64 = 60.0;
-/// The contrast a new colour is searched for: above [`TARGET_LC`], so it still holds on the
-/// next, slightly different pixels and a line keeps one colour over long runs.
-const AIM_LC: f64 = TARGET_LC + 10.0;
+/// The APCA lightness contrast every guide pixel needs, both when a colour is searched for and
+/// when a line keeps the previous pixel's colour. Lc 50 keeps the lines visible while leaving
+/// them close to the colours under them; more would turn most lines plain white or black.
+pub const TARGET_LC: f64 = 50.0;
 /// Halvings of the lightness range in the search: a precision of 1/1024.
 const SEARCH_STEPS: u32 = 10;
 /// The step of the hue search, in degrees.
@@ -124,25 +122,22 @@ impl Hsl {
     }
 }
 
-/// The colour on `rgb` with its lightness moved towards the end (white or black) that stands
-/// out more, to the nearest point that reaches [`AIM_LC`]; that end itself when even it falls
-/// short.
-fn by_lightness(rgb: [u8; 3]) -> [u8; 3] {
-    let (to_white, to_black) = (strength(WHITE, rgb), strength(BLACK, rgb));
-    let (end, reachable) = if to_white >= to_black {
-        (1.0, to_white)
+/// `colour` with its lightness moved towards the end (white or black) that stands out more on
+/// `background`, to the nearest point that reaches [`TARGET_LC`] there; that end itself when
+/// even it falls short.
+fn towards_contrast(colour: [u8; 3], background: [u8; 3]) -> [u8; 3] {
+    let end = if strength(WHITE, background) >= strength(BLACK, background) {
+        1.0
     } else {
-        (0.0, to_black)
+        0.0
     };
-    let hsl = Hsl::of(rgb);
-    if reachable < AIM_LC {
-        return hsl.with_lightness(end);
-    }
-    // `short` falls short of the target and `enough` reaches it; the gap halves each step.
+    let hsl = Hsl::of(colour);
+    // `short` falls short of the target and `enough` reaches it, or stays the end when nothing
+    // does; the gap halves each step.
     let (mut short, mut enough) = (hsl.lightness, end);
     for _ in 0..SEARCH_STEPS {
         let middle = (short + enough) / 2.0;
-        if strength(hsl.with_lightness(middle), rgb) >= AIM_LC {
+        if strength(hsl.with_lightness(middle), background) >= TARGET_LC {
             enough = middle;
         } else {
             short = middle;
@@ -151,24 +146,56 @@ fn by_lightness(rgb: [u8; 3]) -> [u8; 3] {
     hsl.with_lightness(enough)
 }
 
-/// The colour on `rgb` with the hue turned least, either way, to reach [`AIM_LC`]; none when no
-/// hue does.
-fn by_hue(rgb: [u8; 3]) -> Option<[u8; 3]> {
+/// The colour on `rgb` the lightness way.
+fn by_lightness(rgb: [u8; 3]) -> [u8; 3] {
+    towards_contrast(rgb, rgb)
+}
+
+/// What turning the hue of a colour found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turned {
+    /// The first hue that reaches [`TARGET_LC`] on it.
+    Enough([u8; 3]),
+    /// No hue does; this one stood out most.
+    Short([u8; 3]),
+}
+
+/// The colour on `rgb` with the hue turned in [`HUE_STEP`] steps, the nearest first and each
+/// both ways, up to half the circle; a grey, with no hue to turn, stays itself.
+fn turned(rgb: [u8; 3]) -> Turned {
     let hsl = Hsl::of(rgb);
     let turns = (1..)
         .map(|step| step as f32 * HUE_STEP)
         .take_while(|turn| *turn <= 180.0);
-    turns
-        .flat_map(|turn| [hsl.hue + turn, hsl.hue - turn])
-        .map(|hue| hsl.with_hue(hue))
-        .find(|&colour| strength(colour, rgb) >= AIM_LC)
+    let (mut strongest, mut best) = (rgb, strength(rgb, rgb));
+    for colour in
+        turns.flat_map(|turn| [hsl.with_hue(hsl.hue + turn), hsl.with_hue(hsl.hue - turn)])
+    {
+        let contrast = strength(colour, rgb);
+        if contrast >= TARGET_LC {
+            return Turned::Enough(colour);
+        }
+        if contrast > best {
+            (strongest, best) = (colour, contrast);
+        }
+    }
+    Turned::Short(strongest)
+}
+
+/// The colour on `rgb` the hue way: the first turned hue that is enough, else the hue that stood
+/// out most, moved in lightness until it is enough.
+fn by_hue(rgb: [u8; 3]) -> [u8; 3] {
+    match turned(rgb) {
+        Turned::Enough(colour) => colour,
+        Turned::Short(strongest) => towards_contrast(strongest, rgb),
+    }
 }
 
 /// The guide colour on `rgb` the `tint` way.
 pub fn guide_colour(tint: Tint, rgb: [u8; 3]) -> [u8; 3] {
     match tint {
         Tint::Lightness => by_lightness(rgb),
-        Tint::Hue => by_hue(rgb).unwrap_or_else(|| by_lightness(rgb)),
+        Tint::Hue => by_hue(rgb),
     }
 }
 
@@ -190,10 +217,10 @@ pub fn walk(tint: Tint, under: impl IntoIterator<Item = [u8; 3]>) -> Vec<[u8; 3]
 }
 
 /// A run of equal colours along a line: where it starts, how many pixels, and the colour.
-type Run = (u32, u32, [u8; 3]);
+pub type Run = (u32, u32, [u8; 3]);
 
 /// The runs of equal values in `values`.
-fn runs(values: impl IntoIterator<Item = [u8; 3]>) -> Vec<Run> {
+pub fn runs(values: impl IntoIterator<Item = [u8; 3]>) -> Vec<Run> {
     let mut runs: Vec<Run> = Vec::new();
     for (index, value) in (0u32..).zip(values) {
         match runs.last_mut() {
@@ -304,12 +331,21 @@ impl Lines {
 
     /// Paints the lines as one mesh.
     pub fn paint(&self, painter: &Painter, mapping: &Mapping) {
-        let mut mesh = Mesh::default();
-        for &(rect, [r, g, b]) in &self.pieces {
-            mesh.add_colored_rect(mapping.rect_of(rect), Color32::from_rgb(r, g, b));
-        }
-        painter.add(Shape::mesh(mesh));
+        let pieces = self
+            .pieces
+            .iter()
+            .map(|&(rect, colour)| (mapping.rect_of(rect), colour));
+        painter.add(mesh_of(pieces));
     }
+}
+
+/// One mesh of the rectangles `pieces`, each filled with its colour.
+pub fn mesh_of(pieces: impl IntoIterator<Item = (Rect, [u8; 3])>) -> Shape {
+    let mut mesh = Mesh::default();
+    for (rect, [r, g, b]) in pieces {
+        mesh.add_colored_rect(rect, Color32::from_rgb(r, g, b));
+    }
+    Shape::mesh(mesh)
 }
 
 #[cfg(test)]
@@ -367,25 +403,36 @@ mod tests {
             [250, 250, 250],
         ] {
             let line = by_lightness(colour);
-            assert!(strength(line, colour) >= AIM_LC, "{colour:?}");
+            assert!(strength(line, colour) >= TARGET_LC, "{colour:?}");
             let (from, to) = (Hsl::of(colour), Hsl::of(line));
             let back = (to.lightness - from.lightness) * 0.05;
             let nearer = from.with_lightness(to.lightness - back);
-            assert!(strength(nearer, colour) < AIM_LC, "{colour:?} went too far");
+            assert!(
+                strength(nearer, colour) < TARGET_LC,
+                "{colour:?} went too far"
+            );
             assert_ne!(line, WHITE, "{colour:?}");
             assert_ne!(line, BLACK, "{colour:?}");
         }
     }
 
     #[test]
-    fn a_mid_tone_out_of_reach_gets_the_end_that_stands_out_more() {
-        let grey = [163, 163, 163];
-        assert!(strength(WHITE, grey).max(strength(BLACK, grey)) < TARGET_LC);
-        for tint in [Tint::Lightness, Tint::Hue] {
-            let line = guide_colour(tint, grey);
-            assert!([WHITE, BLACK].contains(&line), "{tint:?}");
-            let other = if line == WHITE { BLACK } else { WHITE };
-            assert!(strength(line, grey) >= strength(other, grey));
+    fn every_colour_reaches_the_target_either_way() {
+        // APCA gives every sRGB colour at least Lc 54 against white or black, so the
+        // lightness search always has an end that is enough.
+        let steps = (0..=255).step_by(15).map(|c| c as u8);
+        for r in steps.clone() {
+            for g in steps.clone() {
+                for b in steps.clone() {
+                    for tint in [Tint::Lightness, Tint::Hue] {
+                        let line = guide_colour(tint, [r, g, b]);
+                        assert!(
+                            strength(line, [r, g, b]) >= TARGET_LC,
+                            "{tint:?} {r} {g} {b}"
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -394,8 +441,10 @@ mod tests {
         // Yellow darkens towards red and magenta (a turn back), cyan towards blue (forwards):
         // both light hues reach a dark one of the same HSL lightness.
         for (colour, forwards) in [([255, 255, 0], false), ([0, 255, 255], true)] {
-            let line = by_hue(colour).ok_or_else(|| anyhow::anyhow!("no hue for {colour:?}"))?;
-            assert!(strength(line, colour) >= AIM_LC);
+            let Turned::Enough(line) = turned(colour) else {
+                anyhow::bail!("no hue for {colour:?}");
+            };
+            assert!(strength(line, colour) >= TARGET_LC);
             let (from, to) = (Hsl::of(colour), Hsl::of(line));
             assert!((from.lightness - to.lightness).abs() < 0.01);
             assert!((from.saturation - to.saturation).abs() < 0.01);
@@ -410,7 +459,7 @@ mod tests {
             assert_eq!(ahead, forwards, "{colour:?}");
             for nearer in (1..steps as u32).map(|s| s as f32 * HUE_STEP) {
                 for hue in [from.hue + nearer, from.hue - nearer] {
-                    assert!(strength(from.with_hue(hue), colour) < AIM_LC, "{hue}");
+                    assert!(strength(from.with_hue(hue), colour) < TARGET_LC, "{hue}");
                 }
             }
             assert_eq!(guide_colour(Tint::Hue, colour), line);
@@ -419,18 +468,45 @@ mod tests {
     }
 
     #[test]
-    fn by_hue_a_grey_has_no_hue_and_falls_back_to_lightness() {
+    fn by_hue_with_no_hue_enough_the_strongest_hue_found_is_lightened_or_darkened() {
+        // Brick red: the hue 60 degrees on (a yellow) stands out most, Lc 43, short of 50.
+        let brick = [200, 40, 40];
+        let Turned::Short(strongest) = turned(brick) else {
+            panic!("a hue of {brick:?} is enough");
+        };
+        let from = Hsl::of(brick);
+        assert!(
+            hue_distance(Hsl::of(strongest).hue, from.hue + 60.0) < 1.0,
+            "{strongest:?}"
+        );
+        for turn in (1..=12).map(|s| s as f32 * HUE_STEP) {
+            for hue in [from.hue + turn, from.hue - turn] {
+                let other = strength(from.with_hue(hue), brick);
+                assert!(other <= strength(strongest, brick), "{hue}");
+            }
+        }
+        let line = guide_colour(Tint::Hue, brick);
+        assert_eq!(line, towards_contrast(strongest, brick));
+        assert!(strength(line, brick) >= TARGET_LC);
+        let to = Hsl::of(line);
+        assert!(hue_distance(to.hue, from.hue + 60.0) < 3.0, "{line:?}");
+        assert_ne!(line, guide_colour(Tint::Lightness, brick));
+    }
+
+    #[test]
+    fn by_hue_a_grey_has_no_hue_and_gets_the_lightness_way() {
         let dark = [30, 30, 30];
-        assert_eq!(by_hue(dark), None);
+        assert_eq!(turned(dark), Turned::Short(dark));
         assert_eq!(guide_colour(Tint::Hue, dark), by_lightness(dark));
     }
 
     #[test]
     fn a_line_keeps_its_colour_while_it_still_stands_out() {
         for tint in [Tint::Lightness, Tint::Hue] {
-            let dark = [20, 20, 20];
+            // The colour found reaches just the target, so it still holds over darker pixels.
+            let dark = [30, 30, 30];
             let first = guide_colour(tint, dark);
-            let walked = walk(tint, [dark, [25, 25, 25], [30, 30, 30], [240, 240, 240]]);
+            let walked = walk(tint, [dark, [25, 25, 25], [20, 20, 20], [240, 240, 240]]);
             assert_eq!(walked[..3], [first; 3], "{tint:?}");
             assert_eq!(walked[3], guide_colour(tint, [240, 240, 240]));
             assert_ne!(walked[3], first);

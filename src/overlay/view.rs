@@ -37,6 +37,8 @@ pub struct Overlay {
     lines: Option<Lines>,
     /// The selection's frame last worked out.
     frame: Option<Lines>,
+    /// The magnifier's crosshair last worked out.
+    crosshair: Option<magnifier::Crosshair>,
 }
 
 impl Overlay {
@@ -50,6 +52,7 @@ impl Overlay {
             tint,
             lines: None,
             frame: None,
+            crosshair: None,
         }
     }
 
@@ -154,23 +157,34 @@ impl Overlay {
                 tint: self.tint,
                 segments: guides::arms(mapping.pixel_at(pos), self.image.size()),
             };
-            traced(&mut self.lines, &self.image, key).paint(painter, mapping);
+            let fresh = |key| Lines::new(&self.image, key);
+            traced(&mut self.lines, key, fresh).paint(painter, mapping);
         }
         if let Some((rect, on_screen)) = shown {
             let key = guides::Key {
                 tint: self.tint,
                 segments: guides::ring(rect, self.image.size()),
             };
-            traced(&mut self.frame, &self.image, key).paint(painter, mapping);
+            let fresh = |key| Lines::new(&self.image, key);
+            traced(&mut self.frame, key, fresh).paint(painter, mapping);
             paint_handles(painter, on_screen, self.selection.active_corner(), &palette);
             paint_size(ui, painter, rect, on_screen, &theme);
         }
         if let Some(pos) = hover {
             let at = mapping.pixel_at(pos);
+            let [r, g, b, _] = palette.background.to_array();
+            let key = magnifier::Key {
+                at,
+                tint: self.tint,
+                empty: [r, g, b],
+            };
+            let fresh = |key| magnifier::Crosshair::new(&self.image, key);
+            let crosshair = traced(&mut self.crosshair, key, fresh);
             let zoom = magnifier::Zoom {
                 image: &self.image,
                 texture: texture.id(),
                 at,
+                crosshair,
             };
             magnifier::paint(ui, painter, &zoom, pos, &theme);
             // A toast keeps the pointer egui gives it. Move and resize arrows show only over a
@@ -187,14 +201,35 @@ impl Overlay {
     }
 }
 
-/// The lines `key` asks for over `image`: those in `cache` while they were worked out for the
-/// same key, else new ones, which `cache` keeps for the next frame.
-fn traced<'a>(cache: &'a mut Option<Lines>, image: &RgbImage, key: guides::Key) -> &'a Lines {
-    let lines = cache
+/// Something worked out for a key, kept for as long as the same key is asked for.
+trait Traced {
+    type For: PartialEq;
+    /// What this was worked out for.
+    fn key(&self) -> &Self::For;
+}
+
+impl Traced for Lines {
+    type For = guides::Key;
+    fn key(&self) -> &guides::Key {
+        Lines::key(self)
+    }
+}
+
+impl Traced for magnifier::Crosshair {
+    type For = magnifier::Key;
+    fn key(&self) -> &magnifier::Key {
+        magnifier::Crosshair::key(self)
+    }
+}
+
+/// What `key` asks for: what `cache` holds while it was worked out for the same key, else what
+/// `fresh` works out for it, which `cache` keeps for the next frame.
+fn traced<T: Traced>(cache: &mut Option<T>, key: T::For, fresh: impl FnOnce(T::For) -> T) -> &T {
+    let kept = cache
         .take()
-        .filter(|lines| *lines.key() == key)
-        .unwrap_or_else(|| Lines::new(image, key));
-    cache.insert(lines)
+        .filter(|kept| *kept.key() == key)
+        .unwrap_or_else(|| fresh(key));
+    cache.insert(kept)
 }
 
 /// Whether `pos` is over an egui area above the frozen screen, such as a toast.
@@ -349,6 +384,38 @@ fn size_panel(text: Vec2, on_screen: Rect, bounds: Rect) -> (Rect, Pos2) {
 mod tests {
     use super::*;
     use crate::test_support::{px, rect, size};
+
+    /// A value worked out for a number, with how many values were worked out before it.
+    #[derive(Debug, PartialEq)]
+    struct Worked {
+        number: u32,
+        before: u32,
+    }
+
+    impl Traced for Worked {
+        type For = u32;
+        fn key(&self) -> &u32 {
+            &self.number
+        }
+    }
+
+    #[test]
+    fn a_traced_value_is_kept_while_asked_for_the_same_key_and_redone_for_another() {
+        let mut cache = None;
+        let mut count = 0;
+        let mut ask = |cache: &mut Option<Worked>, number| {
+            let worked = traced(cache, number, |number| Worked {
+                number,
+                before: count,
+            });
+            let seen = (worked.number, worked.before);
+            count += 1;
+            seen
+        };
+        assert_eq!(ask(&mut cache, 7), (7, 0));
+        assert_eq!(ask(&mut cache, 7), (7, 0));
+        assert_eq!(ask(&mut cache, 8), (8, 2));
+    }
 
     #[test]
     fn keys_map_to_overlay_commands() {

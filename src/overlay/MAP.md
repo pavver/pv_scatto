@@ -3,9 +3,9 @@
 The selection overlay: a borderless fullscreen window showing the frozen screen 1:1, where a rectangle is chosen.
 Owns input handling, painting and the selection logic; delivery of the result lives in `export.rs`.
 
-- `guides.rs` - contrast lines: the guide lines through the pointer and the selection frame, APCA by lightness or hue
+- `guides.rs` - contrast lines: guide lines, selection frame, magnifier crosshair colours; APCA by lightness or hue
 - `layout.rs` - points to pixels mapping, handles and hit tests, placement of floating panels
-- `magnifier.rs` - the zoomed pixels around the pointer, in the far corner, with colour and position readout
+- `magnifier.rs` - the zoomed pixels and contrast crosshair around the pointer, in the far corner, with a readout
 - `mod.rs` - the eframe window and how a capture ends
 - `selection.rs` - the pure selection model: draw (taken on release or adjusted) or position a frame, keys, confirm
 - `tests.rs` - behaviour tests of the overlay screen through egui_kittest

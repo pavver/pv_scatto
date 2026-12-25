@@ -1,8 +1,9 @@
 //! The magnifier in the screen corner farthest from the pointer: the zoomed pixels around the
 //! pointer with a crosshair on the pixel under it, that pixel's colour in HEX and RGB, and its
-//! coordinates.
+//! coordinates. Each cell's piece of the crosshair gets the contrast colour of the guide lines
+//! against that cell's pixel, so the crosshair stands out on any zoomed pixels.
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureId, Ui, pos2, vec2};
+use eframe::egui::{Color32, Painter, Pos2, Rect, TextureId, Ui, pos2, vec2};
 use operator_ui_egui::Theme;
 use operator_ui_egui::core::elevation::{paint_raised_outline, paint_raised_shadow};
 use operator_ui_egui::core::text::galley;
@@ -12,6 +13,7 @@ use operator_ui_egui::core::units::{BORDER, dim, du};
 use crate::geometry::{Pixel, PixelRect, Size};
 use crate::image::RgbImage;
 
+use super::guides::{Tint, mesh_of, runs, walk};
 use super::layout::far_corner;
 
 /// Pixels across the zoomed square; odd, so one cell sits in the middle.
@@ -52,11 +54,13 @@ const READOUT: Type = Type::ScreenTitle;
 /// Points per zoomed pixel: twice the gutter, so the square is large enough to read pixels at.
 const CELL: f32 = 2.0 * du(dim::GUTTER);
 
-/// What the magnifier shows: the pixel `at` of `image`, which `texture` holds at full size.
+/// What the magnifier shows: the pixel `at` of `image`, which `texture` holds at full size, and
+/// the crosshair worked out for it.
 pub struct Zoom<'a> {
     pub image: &'a RgbImage,
     pub texture: TextureId,
     pub at: Pixel,
+    pub crosshair: &'a Crosshair,
 }
 
 /// Paints the magnifier in the corner of the painter's clip rectangle farthest from `pointer`.
@@ -77,12 +81,7 @@ pub fn paint(ui: &Ui, painter: &Painter, zoom: &Zoom<'_>, pointer: Pos2, theme: 
     painter.rect_filled(panel.grid, 0.0, palette.background);
     let (target, uv) = zoom_rects(panel.grid, zoom.at, zoom.image.size());
     painter.image(zoom.texture, target, uv, Color32::WHITE);
-    let (cell, segments) = crosshair(panel.grid);
-    let stroke = Stroke::new(BORDER, palette.accent);
-    for segment in segments {
-        painter.line_segment(segment, stroke);
-    }
-    painter.rect_stroke(cell, 0.0, stroke, StrokeKind::Outside);
+    zoom.crosshair.paint(painter, panel.grid);
     for (line, at) in lines.into_iter().zip(panel.lines) {
         painter.galley(at, line, palette.text_primary);
     }
@@ -137,23 +136,110 @@ fn zoom_rects(grid: Rect, at: Pixel, image: Size) -> (Rect, Rect) {
     (target, uv)
 }
 
-/// The middle cell of `grid` and the four lines from the grid's sides to it, leaving the cell
-/// itself clear.
-fn crosshair(grid: Rect) -> (Rect, [[Pos2; 2]; 4]) {
-    let half = (CELLS / 2) as f32 * CELL;
-    let cell = Rect::from_min_size(grid.min + vec2(half, half), vec2(CELL, CELL));
-    let (x, y) = (cell.center().x, cell.center().y);
-    let segments = [
-        [pos2(grid.left(), y), pos2(cell.left(), y)],
-        [pos2(cell.right(), y), pos2(grid.right(), y)],
-        [pos2(x, grid.top()), pos2(x, cell.top())],
-        [pos2(x, cell.bottom()), pos2(x, grid.bottom())],
-    ];
-    (cell, segments)
+/// The straight bands of the crosshair, in points from the grid's top-left corner: the four arms
+/// along the middle row and column from the grid's sides to the middle cell, leaving the cell
+/// clear, then its frame just outside it (top and bottom with the corners, then left and right).
+fn bands() -> [Rect; 8] {
+    let at = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+    let (side, low) = (CELLS as f32 * CELL, (CELLS / 2) as f32 * CELL);
+    let high = low + CELL;
+    let middle = low + CELL / 2.0;
+    let (thin0, thin1) = (middle - BORDER / 2.0, middle + BORDER / 2.0);
+    let (out0, out1) = (low - BORDER, high + BORDER);
+    [
+        at(0.0, thin0, low, thin1),
+        at(high, thin0, side, thin1),
+        at(thin0, 0.0, thin1, low),
+        at(thin0, high, thin1, side),
+        at(out0, out0, out1, low),
+        at(out0, high, out1, out1),
+        at(out0, low, low, high),
+        at(high, low, out1, high),
+    ]
+}
+
+/// The cells (column, row) a crosshair `band` covers, in order along it.
+fn cells_under(band: Rect) -> Vec<(u32, u32)> {
+    let span = |from: f32, to: f32| (from / CELL).floor() as u32..(to / CELL).ceil() as u32;
+    let columns = span(band.left(), band.right());
+    span(band.top(), band.bottom())
+        .flat_map(|row| columns.clone().map(move |column| (column, row)))
+        .collect()
+}
+
+/// The square of the cell at (`column`, `row`), in points from the grid's top-left corner.
+fn cell_rect((column, row): (u32, u32)) -> Rect {
+    Rect::from_min_size(
+        pos2(column as f32 * CELL, row as f32 * CELL),
+        vec2(CELL, CELL),
+    )
+}
+
+/// The colour shown in the cell at (`column`, `row`) of the grid around `at`: its pixel of
+/// `image`, or `empty` where the grid reaches past the image.
+fn cell_colour(image: &RgbImage, at: Pixel, (column, row): (u32, u32), empty: [u8; 3]) -> [u8; 3] {
+    let coord = |c: u32, offset: u32| (c + offset).checked_sub(CELLS / 2);
+    match (coord(at.x, column), coord(at.y, row)) {
+        (Some(x), Some(y)) => image.pixel(Pixel { x, y }).unwrap_or(empty),
+        _ => empty,
+    }
+}
+
+/// What a crosshair is worked out for: the pointer pixel, the tint and the colour of the empty
+/// grid past the image edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    pub at: Pixel,
+    pub tint: Tint,
+    pub empty: [u8; 3],
+}
+
+/// The crosshair for one [`Key`], worked out once for as long as it holds.
+#[derive(Debug)]
+pub struct Crosshair {
+    key: Key,
+    /// Each run of equal colours along a band, as the part of the band over its cells, in points
+    /// from the grid's top-left corner, with its colour.
+    pieces: Vec<(Rect, [u8; 3])>,
+}
+
+impl Crosshair {
+    /// The crosshair `key` asks for over the frozen `image`.
+    pub fn new(image: &RgbImage, key: Key) -> Self {
+        let mut pieces = Vec::new();
+        for band in bands() {
+            let cells = cells_under(band);
+            let under = cells
+                .iter()
+                .map(|&cell| cell_colour(image, key.at, cell, key.empty));
+            for (start, length, colour) in runs(walk(key.tint, under)) {
+                let (first, last) = (start as usize, (start + length - 1) as usize);
+                let over = cell_rect(cells[first]).union(cell_rect(cells[last]));
+                pieces.push((band.intersect(over), colour));
+            }
+        }
+        Self { key, pieces }
+    }
+
+    /// What this crosshair was worked out for.
+    pub fn key(&self) -> &Key {
+        &self.key
+    }
+
+    /// Paints the crosshair as one mesh over the zoomed square `grid`.
+    fn paint(&self, painter: &Painter, grid: Rect) {
+        let offset = grid.min.to_vec2();
+        painter.add(mesh_of(
+            self.pieces
+                .iter()
+                .map(|&(rect, colour)| (rect.translate(offset), colour)),
+        ));
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::guides::guide_colour;
     use super::*;
     use crate::test_support::{px, size};
 
@@ -242,20 +328,105 @@ mod tests {
     }
 
     #[test]
-    fn the_crosshair_meets_the_middle_cell_and_leaves_it_clear() {
-        let (cell, segments) = crosshair(grid());
+    fn the_crosshair_bands_meet_the_middle_cell_and_frame_it_from_outside() {
+        let across = |x0: f32, x1: f32| Rect::from_min_max(pos2(x0, 119.5), pos2(x1, 120.5));
+        let down = |y0: f32, y1: f32| Rect::from_min_max(pos2(119.5, y0), pos2(120.5, y1));
+        let rect =
+            |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
         assert_eq!(
-            cell,
-            Rect::from_min_size(pos2(122.0, 132.0), vec2(16.0, 16.0))
-        );
-        assert_eq!(
-            segments,
+            bands(),
             [
-                [pos2(10.0, 140.0), pos2(122.0, 140.0)],
-                [pos2(138.0, 140.0), pos2(250.0, 140.0)],
-                [pos2(130.0, 20.0), pos2(130.0, 132.0)],
-                [pos2(130.0, 148.0), pos2(130.0, 260.0)],
+                across(0.0, 112.0),
+                across(128.0, 240.0),
+                down(0.0, 112.0),
+                down(128.0, 240.0),
+                rect(111.0, 111.0, 129.0, 112.0),
+                rect(111.0, 128.0, 129.0, 129.0),
+                rect(111.0, 112.0, 112.0, 128.0),
+                rect(128.0, 112.0, 129.0, 128.0),
             ]
         );
+    }
+
+    #[test]
+    fn a_band_lies_over_the_cells_it_covers_in_order() {
+        let [left, _, up, _, top, ..] = bands();
+        assert_eq!(
+            cells_under(left),
+            (0..7).map(|c| (c, 7)).collect::<Vec<_>>()
+        );
+        assert_eq!(cells_under(up), (0..7).map(|r| (7, r)).collect::<Vec<_>>());
+        assert_eq!(cells_under(top), [(6, 6), (7, 6), (8, 6)]);
+    }
+
+    const DARK: [u8; 3] = [20, 20, 20];
+    const LIGHT: [u8; 3] = [230, 230, 230];
+    const EMPTY: [u8; 3] = [40, 40, 40];
+
+    /// A 15 by 15 image, dark in its first `dark` columns and light in the rest.
+    fn split(dark: u32) -> anyhow::Result<RgbImage> {
+        let rgb = (0..CELLS * CELLS)
+            .flat_map(|i| if i % CELLS < dark { DARK } else { LIGHT })
+            .collect();
+        RgbImage::new(size(CELLS, CELLS), rgb)
+    }
+
+    fn pieces_in(crosshair: &Crosshair, band: Rect) -> Vec<(Rect, [u8; 3])> {
+        let inside = |rect: &Rect| band.contains_rect(*rect);
+        crosshair
+            .pieces
+            .iter()
+            .copied()
+            .filter(|(r, _)| inside(r))
+            .collect()
+    }
+
+    #[test]
+    fn each_cell_gets_the_crosshair_colour_that_stands_out_on_it() -> anyhow::Result<()> {
+        let image = split(4)?;
+        for tint in [Tint::Lightness, Tint::Hue] {
+            let key = Key {
+                at: px(7, 7),
+                tint,
+                empty: EMPTY,
+            };
+            let crosshair = Crosshair::new(&image, key);
+            let [left, right, up, ..] = bands();
+            let at = |x0: f32, x1: f32| Rect::from_min_max(pos2(x0, 119.5), pos2(x1, 120.5));
+            assert_eq!(
+                pieces_in(&crosshair, left),
+                [
+                    (at(0.0, 64.0), guide_colour(tint, DARK)),
+                    (at(64.0, 112.0), guide_colour(tint, LIGHT)),
+                ]
+            );
+            assert_eq!(
+                pieces_in(&crosshair, right),
+                [(at(128.0, 240.0), guide_colour(tint, LIGHT))]
+            );
+            assert_eq!(pieces_in(&crosshair, up).len(), 1);
+            assert_eq!(crosshair.key(), &key);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cells_past_the_image_edge_are_measured_against_the_empty_grid() -> anyhow::Result<()> {
+        let image = split(CELLS)?;
+        let key = Key {
+            at: px(0, 0),
+            tint: Tint::Lightness,
+            empty: EMPTY,
+        };
+        let crosshair = Crosshair::new(&image, key);
+        let [left, right, up, ..] = bands();
+        let on_empty = guide_colour(Tint::Lightness, EMPTY);
+        assert_eq!(pieces_in(&crosshair, left), [(left, on_empty)]);
+        assert_eq!(pieces_in(&crosshair, up), [(up, on_empty)]);
+        assert_eq!(
+            pieces_in(&crosshair, right),
+            [(right, guide_colour(Tint::Lightness, DARK))]
+        );
+        Ok(())
     }
 }
