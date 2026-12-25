@@ -24,7 +24,7 @@ cargo build --release
 ./target/release/pv_scatto --help
 ```
 
-Findings so far are in [docs/prototype-findings.md](docs/prototype-findings.md).
+Findings so far are in [docs/prototype-findings.md](docs/prototype-findings.md); the full feature plan is in [docs/roadmap.md](docs/roadmap.md).
 
 ## License
 
