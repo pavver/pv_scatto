@@ -1,4 +1,5 @@
-//! Helpers the unit tests share: scratch folders, stub clipboard servers, a fake executable.
+//! Helpers the unit tests share: pixels, sizes, a sample image, scratch folders, stub clipboard servers,
+//! a fake executable.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -6,6 +7,7 @@ use std::sync::OnceLock;
 use anyhow::{Result, anyhow};
 
 use crate::geometry::{Pixel, PixelRect, Size};
+use crate::image::RgbImage;
 
 /// The input a [`Stub::Exact`] server accepts.
 pub const STUB_INPUT: &[u8] = b"png-bytes";
@@ -23,6 +25,17 @@ pub fn rect(a: (u32, u32), b: (u32, u32)) -> PixelRect {
 /// A size; a test that asks for an empty one is wrong, so it panics.
 pub fn size(width: u32, height: u32) -> Size {
     Size::new(width, height).unwrap_or_else(|| panic!("empty test size {width}x{height}"))
+}
+
+/// A 4x3 image whose pixel (x, y) is `[x, y, 10 * y + x]`.
+pub fn counting() -> RgbImage {
+    let mut rgb = Vec::new();
+    for y in 0..3u8 {
+        for x in 0..4u8 {
+            rgb.extend_from_slice(&[x, y, 10 * y + x]);
+        }
+    }
+    RgbImage::new(size(4, 3), rgb).unwrap_or_else(|e| panic!("bad test image: {e}"))
 }
 
 /// A stand-in for the pv_scatto executable in `dir`: it appends its arguments as a line to

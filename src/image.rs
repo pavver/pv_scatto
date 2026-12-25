@@ -70,18 +70,7 @@ impl RgbImage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{px, rect, size};
-
-    /// A 4x3 image whose pixel (x, y) is `[x, y, 10 * y + x]`.
-    fn sample() -> Result<RgbImage> {
-        let mut rgb = Vec::new();
-        for y in 0..3u8 {
-            for x in 0..4u8 {
-                rgb.extend_from_slice(&[x, y, 10 * y + x]);
-            }
-        }
-        RgbImage::new(size(4, 3), rgb)
-    }
+    use crate::test_support::{counting, px, rect, size};
 
     #[test]
     fn the_buffer_must_match_the_size() -> Result<()> {
@@ -93,7 +82,7 @@ mod tests {
 
     #[test]
     fn pixel_reads_one_colour() -> Result<()> {
-        let image = sample()?;
+        let image = counting();
         assert_eq!(image.pixel(px(3, 2)), Some([3, 2, 23]));
         assert_eq!(image.pixel(px(0, 1)), Some([0, 1, 10]));
         assert_eq!(image.pixel(px(4, 0)), None);
@@ -104,7 +93,7 @@ mod tests {
     #[test]
     fn crop_copies_the_exact_pixels() -> Result<()> {
         let rect = rect((1, 1), (2, 2));
-        let crop = sample()?.crop(rect)?;
+        let crop = counting().crop(rect)?;
         assert_eq!(crop.size(), size(2, 2));
         assert_eq!(crop.rgb(), &[1, 1, 11, 2, 1, 12, 1, 2, 21, 2, 2, 22]);
         Ok(())
@@ -113,14 +102,14 @@ mod tests {
     #[test]
     fn crop_takes_a_single_pixel() -> Result<()> {
         let rect = rect((3, 0), (3, 0));
-        assert_eq!(sample()?.crop(rect)?.rgb(), &[3, 0, 3]);
+        assert_eq!(counting().crop(rect)?.rgb(), &[3, 0, 3]);
         Ok(())
     }
 
     #[test]
     fn crop_outside_the_image_fails() -> Result<()> {
         let rect = rect((2, 1), (4, 2));
-        assert!(sample()?.crop(rect).is_err());
+        assert!(counting().crop(rect).is_err());
         Ok(())
     }
 }
