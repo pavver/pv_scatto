@@ -4,6 +4,8 @@ Test system: Arch Linux, KDE Plasma 6.8.4, KWin 6.8.4 (Wayland), one monitor
 `HDMI-A-1` 1920x1080 @ 60 Hz, scale 1 (`kscreen-doctor -o`). Date: 2026-12-25.
 
 All numbers below come from real runs of this prototype on that machine.
+The prototype CLI (`screen`, `monitor`, `area`, `portal`, `scroll-test`, …) is kept under the git tag `prototype`;
+the application on `main` has replaced it with `pv_scatto region`.
 
 ## 1. KWin `org.kde.KWin.ScreenShot2` (primary backend)
 

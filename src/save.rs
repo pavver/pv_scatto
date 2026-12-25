@@ -1,0 +1,180 @@
+//! Saving a capture: PNG encoding, the screenshot folder, and a file name from the local time
+//! that never overwrites an existing file.
+
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::NaiveDateTime;
+
+use crate::image::RgbImage;
+
+/// The folder inside the user's Pictures folder that captures go to.
+const FOLDER: &str = "pv_scatto";
+/// How many numbered names to try when the plain one is taken.
+const MAX_ATTEMPTS: u32 = 1000;
+
+/// Encodes an image as an 8-bit RGB PNG.
+pub fn encode_png(image: &RgbImage) -> Result<Vec<u8>> {
+    let size = image.size();
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, size.width(), size.height());
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().context("cannot start the PNG")?;
+    writer
+        .write_image_data(image.rgb())
+        .context("cannot encode the PNG")?;
+    writer.finish().context("cannot finish the PNG")?;
+    Ok(png)
+}
+
+/// `~/Pictures/pv_scatto`, following `XDG_PICTURES_DIR`.
+pub fn screenshot_dir() -> Result<PathBuf> {
+    let pictures = dirs::picture_dir()
+        .ok_or_else(|| anyhow!("no Pictures folder: neither XDG_PICTURES_DIR nor HOME is set"))?;
+    Ok(pictures.join(FOLDER))
+}
+
+/// The time part of a file name: `YYYY-MM-DD_HH-MM-SS`.
+pub fn stamp(time: NaiveDateTime) -> String {
+    time.format("%Y-%m-%d_%H-%M-%S").to_string()
+}
+
+/// `pv_scatto_<stamp>.png`, or `pv_scatto_<stamp>_<attempt>.png` after a clash.
+pub fn file_name(stamp: &str, attempt: u32) -> String {
+    match attempt {
+        0 => format!("{FOLDER}_{stamp}.png"),
+        n => format!("{FOLDER}_{stamp}_{n}.png"),
+    }
+}
+
+/// Writes `png` into `dir` (created when missing) under the first free name for `stamp`, and
+/// returns its path. A file that fails halfway is removed.
+pub fn save_new(dir: &Path, stamp: &str, png: &[u8]) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let (path, file) = create_free(dir, stamp)?;
+    if let Err(error) = write_all(file, png) {
+        std::fs::remove_file(&path).with_context(|| {
+            format!("cannot remove the unfinished {}: {error:#}", path.display())
+        })?;
+        return Err(error.context(format!("cannot write {}", path.display())));
+    }
+    Ok(path)
+}
+
+/// Creates the first name for `stamp` in `dir` that does not exist yet.
+fn create_free(dir: &Path, stamp: &str) -> Result<(PathBuf, File)> {
+    for attempt in 0..MAX_ATTEMPTS {
+        let path = dir.join(file_name(stamp, attempt));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot create {}", path.display()));
+            }
+        }
+    }
+    bail!(
+        "{MAX_ATTEMPTS} files named {} already exist in {}",
+        file_name(stamp, 0),
+        dir.display()
+    )
+}
+
+fn write_all(mut file: File, png: &[u8]) -> Result<()> {
+    file.write_all(png)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use chrono::NaiveDate;
+
+    use super::*;
+    use crate::geometry::Size;
+    use crate::test_support::scratch;
+
+    #[test]
+    fn the_stamp_is_date_and_time_with_dashes() -> Result<()> {
+        let time = NaiveDate::from_ymd_opt(2026, 1, 2)
+            .and_then(|date| date.and_hms_opt(3, 4, 5))
+            .ok_or_else(|| anyhow!("bad test time"))?;
+        assert_eq!(stamp(time), "2026-01-02_03-04-05");
+        Ok(())
+    }
+
+    #[test]
+    fn a_clash_appends_a_counter() {
+        assert_eq!(
+            file_name("2026-01-02_03-04-05", 0),
+            "pv_scatto_2026-01-02_03-04-05.png"
+        );
+        assert_eq!(
+            file_name("2026-01-02_03-04-05", 2),
+            "pv_scatto_2026-01-02_03-04-05_2.png"
+        );
+    }
+
+    #[test]
+    fn save_new_creates_the_folder_and_never_overwrites() -> Result<()> {
+        let dir = scratch("clash")?.join("nested");
+        let first = save_new(&dir, "S", b"one")?;
+        let second = save_new(&dir, "S", b"two")?;
+        assert_eq!(first, dir.join("pv_scatto_S.png"));
+        assert_eq!(second, dir.join("pv_scatto_S_1.png"));
+        assert_eq!(fs::read(&first)?, b"one");
+        assert_eq!(fs::read(&second)?, b"two");
+        fs::remove_dir_all(dir.parent().unwrap_or(&dir))?;
+        Ok(())
+    }
+
+    #[test]
+    fn save_new_reports_a_folder_it_cannot_create() -> Result<()> {
+        let dir = scratch("blocked")?;
+        fs::create_dir_all(&dir)?;
+        let blocker = dir.join("file");
+        fs::write(&blocker, b"x")?;
+        let error = save_new(&blocker.join("sub"), "S", b"png");
+        assert!(error.is_err());
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_folder_is_the_error_not_a_clash() -> Result<()> {
+        let dir = scratch("missing")?;
+        let error = create_free(&dir, "S")
+            .err()
+            .map(|error| format!("{error:#}"));
+        let expected = format!("cannot create {}", dir.join("pv_scatto_S.png").display());
+        assert!(error.is_some_and(|error| error.starts_with(&expected)));
+        Ok(())
+    }
+
+    #[test]
+    fn screenshots_go_to_a_pv_scatto_folder_under_pictures() -> Result<()> {
+        let dir = screenshot_dir()?;
+        assert!(dir.is_absolute());
+        assert_eq!(dir.file_name(), Some(std::ffi::OsStr::new(FOLDER)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_png_holds_the_exact_rgb_pixels() -> Result<()> {
+        let size = Size::new(2, 1).ok_or_else(|| anyhow!("empty"))?;
+        let image = RgbImage::new(size, vec![1, 2, 3, 250, 251, 252])?;
+        let png = encode_png(&image)?;
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap_or(0)];
+        let info = reader.next_frame(&mut pixels)?;
+        assert_eq!((info.width, info.height), (2, 1));
+        assert_eq!(info.color_type, png::ColorType::Rgb);
+        assert_eq!(&pixels[..info.buffer_size()], image.rgb());
+        Ok(())
+    }
+}

@@ -1,0 +1,113 @@
+//! Helpers the unit tests share: scratch folders and stub clipboard servers.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use anyhow::{Result, anyhow};
+
+use crate::geometry::{Pixel, PixelRect, Size};
+
+/// The input a [`Stub::Exact`] server accepts.
+pub const STUB_INPUT: &[u8] = b"png-bytes";
+
+/// A pixel.
+pub fn px(x: u32, y: u32) -> Pixel {
+    Pixel { x, y }
+}
+
+/// The pixel rectangle with corners `a` and `b`.
+pub fn rect(a: (u32, u32), b: (u32, u32)) -> PixelRect {
+    PixelRect::spanning(px(a.0, a.1), px(b.0, b.1))
+}
+
+/// A size; a test that asks for an empty one is wrong, so it panics.
+pub fn size(width: u32, height: u32) -> Size {
+    Size::new(width, height).unwrap_or_else(|| panic!("empty test size {width}x{height}"))
+}
+
+/// The path of the scratch folder `name` of this test process.
+pub fn scratch_path(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("pv_scatto-{}-{name}", std::process::id()))
+}
+
+/// A fresh empty folder under the system temp folder for one test.
+pub fn scratch(name: &str) -> Result<PathBuf> {
+    let dir = scratch_path(name);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(dir)
+}
+
+/// Removes the scratch folders of test processes that have ended, such as a panicked test's.
+fn sweep_finished_runs() -> Result<()> {
+    for entry in std::fs::read_dir(std::env::temp_dir())? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        let pid = name
+            .strip_prefix("pv_scatto-")
+            .and_then(|rest| rest.split('-').next());
+        let ended = pid.is_some_and(|pid| !Path::new("/proc").join(pid).exists());
+        if ended {
+            std::fs::remove_dir_all(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// How a stub clipboard server answers.
+#[derive(Clone, Copy, Debug)]
+pub enum Stub {
+    /// `ready` for any input.
+    Ready,
+    /// `ready` when it received exactly [`STUB_INPUT`], else an error line.
+    Exact,
+    /// An error line with the reason `boom`.
+    Fails,
+    /// Nothing at all.
+    Silent,
+}
+
+/// The path of a stub clipboard server script.
+///
+/// Every script is written once, before any test runs one: a script still open for writing in
+/// this process while another test spawns a child would fail to start with "text file busy".
+pub fn stub_server(stub: Stub) -> Result<PathBuf> {
+    static STUBS: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    let dir = STUBS
+        .get_or_init(|| write_stubs().map_err(|error| format!("{error:#}")))
+        .as_ref()
+        .map_err(|error| anyhow!("cannot write the stub servers: {error}"))?;
+    Ok(dir.join(format!("{stub:?}").to_lowercase()))
+}
+
+fn write_stubs() -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    sweep_finished_runs()?;
+    let dir = scratch("stubs")?;
+    std::fs::create_dir_all(&dir)?;
+    let expected = String::from_utf8_lossy(STUB_INPUT);
+    let scripts = [
+        ("ready", "cat >/dev/null; echo ready".to_owned()),
+        (
+            "exact",
+            format!(
+                "if [ \"$(cat)\" = \"{expected}\" ]; then echo ready; else echo 'error: wrong input'; fi"
+            ),
+        ),
+        (
+            "fails",
+            "cat >/dev/null; echo 'error: boom'; exit 1".to_owned(),
+        ),
+        ("silent", "cat >/dev/null; exit 1".to_owned()),
+    ];
+    for (name, body) in scripts {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n"))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(dir)
+}

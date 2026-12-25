@@ -7,11 +7,25 @@ repository = "https://github.com/pavver/pv_scatto"
 
 [dependencies]
 anyhow = "1.0.105"
-ashpd = { version = "0.14.3", features = ["tokio", "remote_desktop", "screencast", "screenshot"] }
+chrono = { version = "0.4.44", default-features = false, features = ["clock"] }
 clap = { version = "4.6.10", features = ["derive"] }
+dirs = "6.0.0"
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland"] }
+operator-ui-egui = { git = "https://github.com/pavver/operator-design-system", rev = "ed7101d", default-features = false, features = ["toast"] }
 png = "0.18.1"
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "time"] }
+wl-clipboard-rs = "0.9.5"
+zbus = { version = "6", default-features = false, features = ["default-rt"] }
+
+[dev-dependencies]
+egui_kittest = "0.38"
 wayland-client = "0.31.15"
 wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
-wl-clipboard-rs = "0.9.5"
-zbus = { version = "6", default-features = false, features = ["tokio"] }
+
+[lints.rust]
+dead_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"

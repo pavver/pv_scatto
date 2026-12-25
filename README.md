@@ -2,8 +2,9 @@
 
 An open-source screenshot tool for Linux, written in Rust, inspired by FastStone Capture.
 
-**Status:** early prototype. It is a CLI that proves how to capture the screen on KDE Plasma (Wayland) through KWin's `org.kde.KWin.ScreenShot2` interface.
-The GUI (egui with the [Operator Design System](https://github.com/pavver/operator-design-system)) comes next.
+**Status:** early. The first feature works: a region screenshot of the frozen screen.
+The UI is egui with the [Operator Design System](https://github.com/pavver/operator-design-system).
+The prototype that proved the capture paths is kept under the git tag `prototype`.
 
 ## Goals
 
@@ -15,14 +16,27 @@ The GUI (egui with the [Operator Design System](https://github.com/pavver/operat
 
 KDE Plasma on Wayland is supported first; other desktops will follow behind a capture backend trait.
 
-## Try the prototype
+## Region screenshot
 
 ```sh
 cargo build --release
-./target/release/pv_scatto screen --out shot.png
-./target/release/pv_scatto area 0 0 800 600 --clipboard
-./target/release/pv_scatto --help
+./target/release/pv_scatto region
 ```
+
+Bind the command to a key in System Settings > Keyboard > Shortcuts (pv_scatto's own hotkeys come later).
+It freezes the active monitor and shows it fullscreen at 1:1:
+
+* drag to select; the size and position show beside the selection, and a magnifier in the screen corner farthest from the pointer shows the pixels around it, their HEX and RGB colour and the coordinates;
+* drag the 8 handles to resize (a dragged corner becomes the one Shift+arrows move), drag inside to move, arrows move by 1 px, Shift+arrows resize, Tab picks the corner Shift+arrows move;
+* Ctrl+Z or a right click discards the selection; a right click with no selection or Esc cancels, which saves nothing, prints nothing and exits with status 0;
+* Enter or a double click inside takes the selection.
+
+The capture is saved to `~/Pictures/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.png` and copied to the clipboard as PNG; the command prints the path.
+It can still be pasted after pv_scatto closes: a small `pv_scatto serve-clipboard` process keeps serving it until something else is copied.
+Errors are printed and the command exits with status 1; a failure inside the overlay shows a toast, and the overlay stays open so you can retry or cancel.
+If the file was saved but the clipboard failed, the message names the saved file, also when you cancel after it.
+
+`cargo run --release --example e2e_region -- target/release/pv_scatto` drives the overlay through KWin fake input and checks the file and the clipboard (it needs an unlocked session and moves the pointer).
 
 Findings so far are in [docs/prototype-findings.md](docs/prototype-findings.md); the full feature plan is in [docs/roadmap.md](docs/roadmap.md).
 

@@ -13,7 +13,7 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Full screen: all screens or the active monitor | M1 | ✅ |
 | Active window, with or without decoration and shadow | M1 | ✅ |
 | Pick a window or monitor with a click | M1 | ✅ |
-| Rectangular region | M1 | 🔬 (area by coordinates works; the overlay is missing) |
+| Rectangular region | M1 | 🔬 (`pv_scatto region`: frozen screen, 8 handles, keyboard, magnifier; behaviour tests and the live end-to-end run pass on one 1920x1080 monitor at scale 1) |
 | Freehand region | M1 | ⬜ |
 | Fixed-size region, customizable standard sizes, Shift+arrows to resize | M1 | ⬜ |
 | Objects and menus (controls, multi-level menus) | Later | ⬜ (KWin exposes windows, not controls; menus are popups and can be captured as windows) |
@@ -21,10 +21,10 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Repeat last capture | M1 | ⬜ |
 | Delay before capture with a countdown | M1 | ⬜ |
 | Auto capture at intervals | M5 | ⬜ |
-| Re-select or undo while selecting (Ctrl+Z), Tab to switch the dragged corner | M1 | ⬜ |
-| Very small captures (5x5 and less) | M1 | ⬜ |
+| Re-select or undo while selecting (Ctrl+Z), Tab to switch the dragged corner | M1 | 🔬 (Ctrl+Z and right click discard; Tab picks the corner Shift+arrows move) |
+| Very small captures (5x5 and less) | M1 | 🔬 (down to 1x1) |
 | Include or hide the mouse pointer | M1 | ✅ |
-| Flatten translucent windows onto a solid colour (**new**) | M1 | ⬜ |
+| Flatten translucent windows onto a solid colour (**new**) | M1 | ⬜ (region captures are opaque already: they crop the composited monitor) |
 | Capture text (OCR), e.g. with Tesseract | M5 | ⬜ |
 | Import from clipboard | M3 | ⬜ |
 | Acquire from scanner (SANE) | Later | ⬜ |
@@ -109,7 +109,7 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
 | Clipboard | M1 | ✅ |
-| File, with auto save to a folder and folder history | M1 | ✅ (fixed path); auto save ⬜ |
+| File, with auto save to a folder and folder history | M1 | 🔬 (`~/Pictures/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.png`); folder history ⬜ |
 | File name templates: date, time, counter reset per day, random characters, user and host name | M1 | ⬜ |
 | Formats: PNG, JPEG (quality, subsampling), WebP, BMP, GIF, TIFF, PDF | M1 (PNG, JPEG, WebP), M5 (rest) | ⬜ |
 | Open in the editor, or skip the editor and go straight to drawing | M1 | ⬜ |
@@ -126,7 +126,7 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
-| Magnifier in the selection overlay | M1 | ⬜ |
+| Magnifier in the selection overlay | M1 | 🔬 (15x15 pixels at 16 points each, in the screen corner farthest from the pointer, with HEX, RGB and pointer coordinates) |
 | Screen magnifier as a standalone tool: zoom levels, smooth, negative, arrow-key panning | M4 | ⬜ |
 | Screen colour picker: zoom, RGB, HEX and decimal formats, custom prefix and suffix, copy to clipboard | M4 | ⬜ (the overlay picker is in M1) |
 | Eye dropper in every colour dialog | M3 | ⬜ |

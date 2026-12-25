@@ -1,11 +1,18 @@
-//! Conversion of raw `QImage` buffers (as sent by KWin) into tightly packed,
-//! straight-alpha RGBA8.
+//! Decoding raw `QImage` buffers, as KWin sends them, into opaque RGB.
 //!
-//! KWin's `org.kde.KWin.ScreenShot2` interface writes the bytes of a `QImage`
-//! into a pipe and reports the `QImage::Format` enum value, the stride (bytes
-//! per line, may include padding) and the dimensions in the reply metadata.
+//! KWin's `org.kde.KWin.ScreenShot2` interface writes the bytes of a `QImage` into a pipe and
+//! reports the `QImage::Format` enum value, the stride (bytes per line, may include padding) and
+//! the dimensions in the reply metadata.
+//!
+//! A screen capture is the composited output, so it is opaque already (`Format_RGBX8888`). A
+//! format with alpha is composited onto black, which for premultiplied formats is the stored
+//! colour itself, so the result is what an opaque screen would show.
 
 use anyhow::{Result, bail, ensure};
+use eframe::egui::Color32;
+
+use crate::geometry::Size;
+use crate::image::RgbImage;
 
 /// The subset of `QImage::Format` values we know how to decode.
 ///
@@ -56,7 +63,7 @@ impl QImageFormat {
     }
 
     /// Bytes per pixel in the source buffer.
-    pub fn bytes_per_pixel(self) -> usize {
+    fn bytes_per_pixel(self) -> usize {
         match self {
             Self::Rgb888 | Self::Bgr888 => 3,
             Self::Rgbx64 | Self::Rgba64 | Self::Rgba64Premultiplied => 8,
@@ -64,6 +71,7 @@ impl QImageFormat {
         }
     }
 
+    /// Whether the colour channels are stored multiplied by alpha already.
     fn is_premultiplied(self) -> bool {
         matches!(
             self,
@@ -71,7 +79,7 @@ impl QImageFormat {
         )
     }
 
-    /// Decodes one source pixel into (possibly premultiplied) RGBA8.
+    /// Decodes one source pixel into RGBA8 as stored (premultiplied or not).
     fn read_pixel(self, px: &[u8]) -> [u8; 4] {
         // 32-bit "ARGB" formats are stored as a native-endian u32.
         let argb = |px: &[u8]| {
@@ -86,9 +94,8 @@ impl QImageFormat {
                 [r, g, b, 255]
             }
             Self::Argb32 | Self::Argb32Premultiplied => argb(px),
-            Self::Rgb888 => [px[0], px[1], px[2], 255],
+            Self::Rgb888 | Self::Rgbx8888 => [px[0], px[1], px[2], 255],
             Self::Bgr888 => [px[2], px[1], px[0], 255],
-            Self::Rgbx8888 => [px[0], px[1], px[2], 255],
             Self::Rgba8888 | Self::Rgba8888Premultiplied => [px[0], px[1], px[2], px[3]],
             Self::Rgbx64 => [c16(0), c16(1), c16(2), 255],
             Self::Rgba64 | Self::Rgba64Premultiplied => [c16(0), c16(1), c16(2), c16(3)],
@@ -96,120 +103,158 @@ impl QImageFormat {
     }
 }
 
-/// Undoes alpha premultiplication with rounding.
-fn unpremultiply([r, g, b, a]: [u8; 4]) -> [u8; 4] {
-    match a {
-        0 => [0, 0, 0, 0],
-        255 => [r, g, b, a],
-        _ => {
-            let a32 = u32::from(a);
-            let f = |c: u8| ((u32::from(c) * 255 + a32 / 2) / a32).min(255) as u8;
-            [f(r), f(g), f(b), a]
-        }
+/// A pixel composited onto black: straight colours are scaled by alpha with rounding;
+/// premultiplied colours already are.
+fn over_black([r, g, b, a]: [u8; 4], premultiplied: bool) -> [u8; 3] {
+    if premultiplied {
+        return [r, g, b];
     }
+    let [r, g, b, _] = Color32::from_rgba_unmultiplied(r, g, b, a).to_array();
+    [r, g, b]
 }
 
-/// Converts a raw buffer into tightly packed straight-alpha RGBA8.
-pub fn to_rgba8(
-    data: &[u8],
-    width: u32,
-    height: u32,
-    stride: usize,
-    format: QImageFormat,
-) -> Result<Vec<u8>> {
-    let (w, h) = (width as usize, height as usize);
+/// Converts a raw `QImage` buffer of `size` with `stride` bytes per line into an opaque image.
+pub fn decode(data: &[u8], size: Size, stride: usize, format: QImageFormat) -> Result<RgbImage> {
+    let (w, h) = (size.width() as usize, size.height() as usize);
     let bpp = format.bytes_per_pixel();
     ensure!(
         stride >= w * bpp,
         "stride {stride} is smaller than width {w} * {bpp} bytes"
     );
     // The last line may be unpadded, so only require `w * bpp` bytes for it.
-    let needed = if h == 0 {
-        0
-    } else {
-        stride * (h - 1) + w * bpp
-    };
+    let needed = stride * (h - 1) + w * bpp;
     ensure!(
         data.len() >= needed,
         "image buffer too short: got {} bytes, need {needed}",
         data.len()
     );
-
     let premultiplied = format.is_premultiplied();
-    let mut out = Vec::with_capacity(w * h * 4);
+    let mut rgb = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         let line = &data[y * stride..y * stride + w * bpp];
         for px in line.chunks_exact(bpp) {
-            let rgba = format.read_pixel(px);
-            out.extend_from_slice(&if premultiplied {
-                unpremultiply(rgba)
-            } else {
-                rgba
-            });
+            rgb.extend_from_slice(&over_black(format.read_pixel(px), premultiplied));
         }
     }
-    Ok(out)
+    RgbImage::new(size, rgb)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::size;
 
     fn argb_ne(a: u8, r: u8, g: u8, b: u8) -> [u8; 4] {
         (u32::from(a) << 24 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)).to_ne_bytes()
     }
 
     #[test]
-    fn argb32_premultiplied_with_stride_padding() {
+    fn premultiplied_colours_are_kept_and_stride_padding_is_skipped() -> Result<()> {
         // 2x2 image, stride 12 (4 bytes of padding per line).
         let mut data = Vec::new();
         data.extend_from_slice(&argb_ne(255, 10, 20, 30));
-        data.extend_from_slice(&argb_ne(128, 64, 32, 0)); // premultiplied half alpha
-        data.extend_from_slice(&[0xAA; 4]); // padding
+        data.extend_from_slice(&argb_ne(128, 64, 32, 0));
+        data.extend_from_slice(&[0xAA; 4]);
         data.extend_from_slice(&argb_ne(0, 0, 0, 0));
         data.extend_from_slice(&argb_ne(255, 255, 255, 255));
-        let fmt = QImageFormat::from_qt(6).unwrap();
-        let out = to_rgba8(&data, 2, 2, 12, fmt).unwrap();
+        let fmt = QImageFormat::from_qt(6)?;
+        let image = decode(&data, size(2, 2), 12, fmt)?;
         assert_eq!(
-            out,
-            vec![
-                10, 20, 30, 255, 128, 64, 0, 128, 0, 0, 0, 0, 255, 255, 255, 255
-            ]
+            image.rgb(),
+            &[10, 20, 30, 64, 32, 0, 0, 0, 0, 255, 255, 255]
         );
+        Ok(())
     }
 
     #[test]
-    fn rgbx8888_forces_opaque() {
+    fn straight_alpha_is_composited_onto_black() -> Result<()> {
+        let data = [200, 100, 50, 128, 255, 255, 255, 0, 9, 8, 7, 255];
+        let image = decode(&data, size(3, 1), 12, QImageFormat::Rgba8888)?;
+        assert_eq!(image.rgb(), &[100, 50, 25, 0, 0, 0, 9, 8, 7]);
+        Ok(())
+    }
+
+    #[test]
+    fn straight_argb32_reads_its_alpha_from_the_top_byte() -> Result<()> {
+        let data = argb_ne(128, 200, 100, 50);
+        let image = decode(&data, size(1, 1), 4, QImageFormat::Argb32)?;
+        assert_eq!(image.rgb(), &[100, 50, 25]);
+        Ok(())
+    }
+
+    #[test]
+    fn rgbx8888_ignores_the_padding_byte() -> Result<()> {
         let data = [1, 2, 3, 0, 4, 5, 6, 7];
-        let out = to_rgba8(&data, 2, 1, 8, QImageFormat::Rgbx8888).unwrap();
-        assert_eq!(out, vec![1, 2, 3, 255, 4, 5, 6, 255]);
+        let image = decode(&data, size(2, 1), 8, QImageFormat::Rgbx8888)?;
+        assert_eq!(image.rgb(), &[1, 2, 3, 4, 5, 6]);
+        Ok(())
     }
 
     #[test]
-    fn rgb32_ignores_alpha_byte() {
+    fn rgb32_ignores_the_alpha_byte() -> Result<()> {
         let data = argb_ne(0, 9, 8, 7);
-        let out = to_rgba8(&data, 1, 1, 4, QImageFormat::Rgb32).unwrap();
-        assert_eq!(out, vec![9, 8, 7, 255]);
+        let image = decode(&data, size(1, 1), 4, QImageFormat::Rgb32)?;
+        assert_eq!(image.rgb(), &[9, 8, 7]);
+        Ok(())
     }
 
     #[test]
-    fn rgba64_takes_high_byte() {
+    fn bgr888_swaps_the_channels() -> Result<()> {
+        let image = decode(&[1, 2, 3], size(1, 1), 3, QImageFormat::Bgr888)?;
+        assert_eq!(image.rgb(), &[3, 2, 1]);
+        Ok(())
+    }
+
+    #[test]
+    fn rgba64_takes_the_high_byte_and_its_alpha() -> Result<()> {
         let mut data = Vec::new();
         for c in [0x1234u16, 0xABCD, 0x00FF, 0xFFFF] {
             data.extend_from_slice(&c.to_ne_bytes());
         }
-        let out = to_rgba8(&data, 1, 1, 8, QImageFormat::Rgba64).unwrap();
-        assert_eq!(out, vec![0x12, 0xAB, 0x00, 0xFF]);
+        let image = decode(&data, size(1, 1), 8, QImageFormat::Rgba64Premultiplied)?;
+        assert_eq!(image.rgb(), &[0x12, 0xAB, 0x00]);
+        Ok(())
     }
 
     #[test]
-    fn short_buffer_is_an_error() {
-        assert!(to_rgba8(&[0; 7], 2, 1, 8, QImageFormat::Rgba8888).is_err());
-        assert!(to_rgba8(&[0; 8], 2, 1, 4, QImageFormat::Rgba8888).is_err());
+    fn a_short_buffer_or_stride_is_an_error() -> Result<()> {
+        assert!(decode(&[0; 7], size(2, 1), 8, QImageFormat::Rgba8888).is_err());
+        assert!(decode(&[0; 8], size(2, 1), 4, QImageFormat::Rgba8888).is_err());
+        Ok(())
     }
 
     #[test]
-    fn unknown_format_is_an_error() {
+    fn the_last_line_may_lack_its_padding() -> Result<()> {
+        let data = [1, 2, 3, 0, 0, 0, 4, 5, 6];
+        let image = decode(&data, size(1, 2), 6, QImageFormat::Rgb888)?;
+        assert_eq!(image.rgb(), &[1, 2, 3, 4, 5, 6]);
+        Ok(())
+    }
+
+    #[test]
+    fn every_known_qt_value_maps_to_its_format() -> Result<()> {
+        use QImageFormat::*;
+        let table = [
+            (4, Rgb32),
+            (5, Argb32),
+            (6, Argb32Premultiplied),
+            (13, Rgb888),
+            (16, Rgbx8888),
+            (17, Rgba8888),
+            (18, Rgba8888Premultiplied),
+            (25, Rgbx64),
+            (26, Rgba64),
+            (27, Rgba64Premultiplied),
+            (29, Bgr888),
+        ];
+        for (value, format) in table {
+            assert_eq!(QImageFormat::from_qt(value)?, format);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_format_is_an_error() {
         assert!(QImageFormat::from_qt(36).is_err());
     }
 }

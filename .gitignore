@@ -1,2 +1,5 @@
 /target
 /out
+/.metrics
+/mutants.out
+/mutants.out.old
