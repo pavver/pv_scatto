@@ -1,5 +1,6 @@
-//! The overlay screen: the frozen image, the dimmed surroundings, the guide lines through the
-//! pointer, the selection with its handles and size, and the magnifier. It turns pointer and key events into selection inputs.
+//! The overlay screen: the frozen image, undimmed, with the guide lines that stand in for the
+//! pointer, the selection's frame, handles and size, and the magnifier. It turns pointer and
+//! key events into selection inputs.
 
 use eframe::egui::{
     self, ColorImage, Context, CursorIcon, Event, Modifiers, Order, Painter, PointerButton, Pos2,
@@ -34,6 +35,8 @@ pub struct Overlay {
     tint: Tint,
     /// The guide lines last worked out.
     lines: Option<Lines>,
+    /// The selection's frame last worked out.
+    frame: Option<Lines>,
 }
 
 impl Overlay {
@@ -46,6 +49,7 @@ impl Overlay {
             toasts: Toasts::default(),
             tint,
             lines: None,
+            frame: None,
         }
     }
 
@@ -143,32 +147,22 @@ impl Overlay {
             .selection
             .rect()
             .map(|rect| (rect, mapping.rect_of(rect)));
-        let hole: Vec<Rect> = shown.iter().map(|(_, on_screen)| *on_screen).collect();
-        for band in view.subtract(&hole) {
-            painter.rect_filled(band, 0.0, palette.overlay_scrim);
-        }
         let hover = ui.ctx().input(|input| input.pointer.hover_pos());
         if let Some(pos) = hover {
             // Under the frame, the labels and the magnifier, so the lines never hide them.
             let key = guides::Key {
-                at: mapping.pixel_at(pos),
-                hole: shown.map(|(rect, _)| rect),
                 tint: self.tint,
+                segments: guides::arms(mapping.pixel_at(pos), self.image.size()),
             };
-            let backdrop = guides::Backdrop {
-                image: &self.image,
-                hole: key.hole,
-                scrim: palette.overlay_scrim,
-            };
-            let lines = match self.lines.take() {
-                Some(lines) if lines.key() == key => lines,
-                _ => Lines::new(&backdrop, key),
-            };
-            lines.paint(painter, mapping);
-            self.lines = Some(lines);
+            traced(&mut self.lines, &self.image, key).paint(painter, mapping);
         }
         if let Some((rect, on_screen)) = shown {
-            paint_frame(painter, on_screen, self.selection.active_corner(), &palette);
+            let key = guides::Key {
+                tint: self.tint,
+                segments: guides::ring(rect, self.image.size()),
+            };
+            traced(&mut self.frame, &self.image, key).paint(painter, mapping);
+            paint_handles(painter, on_screen, self.selection.active_corner(), &palette);
             paint_size(ui, painter, rect, on_screen, &theme);
         }
         if let Some(pos) = hover {
@@ -179,10 +173,28 @@ impl Overlay {
                 at,
             };
             magnifier::paint(ui, painter, &zoom, pos, &theme);
-            let grab = shown.and_then(|(_, on_screen)| hit_test(on_screen, pos, REACH));
-            ui.ctx().set_cursor_icon(cursor_for(grab));
+            // A toast keeps the pointer egui gives it. Move and resize arrows show only over a
+            // finished selection (the one with an active corner); while drawing or dragging, the
+            // guide lines alone mark the pixel.
+            if !over_floating_ui(ui.ctx(), pos) {
+                let finished = self.selection.active_corner().is_some();
+                let grab = shown
+                    .filter(|_| finished)
+                    .and_then(|(_, on_screen)| hit_test(on_screen, pos, REACH));
+                ui.ctx().set_cursor_icon(cursor_for(grab));
+            }
         }
     }
+}
+
+/// The lines `key` asks for over `image`: those in `cache` while they were worked out for the
+/// same key, else new ones, which `cache` keeps for the next frame.
+fn traced<'a>(cache: &'a mut Option<Lines>, image: &RgbImage, key: guides::Key) -> &'a Lines {
+    let lines = cache
+        .take()
+        .filter(|lines| *lines.key() == key)
+        .unwrap_or_else(|| Lines::new(image, key));
+    cache.insert(lines)
 }
 
 /// Whether `pos` is over an egui area above the frozen screen, such as a toast.
@@ -252,10 +264,11 @@ fn arrow(key: egui::Key) -> Option<Direction> {
     }
 }
 
-/// The pointer shape over what a press would take hold of.
+/// The pointer shape over what a press would take hold of; none elsewhere, where the guide
+/// lines are the pointer.
 fn cursor_for(grab: Option<Grab>) -> CursorIcon {
     match grab {
-        None => CursorIcon::Crosshair,
+        None => CursorIcon::None,
         Some(Grab::Body) => CursorIcon::Move,
         Some(Grab::Handle(Handle::Corner(Corner::TopLeft | Corner::BottomRight))) => {
             CursorIcon::ResizeNwSe
@@ -279,11 +292,9 @@ fn size_label(rect: PixelRect) -> String {
     )
 }
 
-/// The outline just outside the selection, so it covers none of the selected pixels, and the
-/// handles; the active corner's handle is filled.
-fn paint_frame(painter: &Painter, rect: Rect, active: Option<Corner>, palette: &Palette) {
+/// The handles of a selection shown at `rect`; the active corner's handle is filled.
+fn paint_handles(painter: &Painter, rect: Rect, active: Option<Corner>, palette: &Palette) {
     let stroke = Stroke::new(BORDER, palette.accent);
-    painter.rect_stroke(rect, 0.0, stroke, StrokeKind::Outside);
     for (square, filled) in handle_squares(rect, active) {
         let fill = if filled {
             palette.accent
@@ -380,7 +391,7 @@ mod tests {
 
     #[test]
     fn the_cursor_shows_what_a_press_would_do() {
-        assert_eq!(cursor_for(None), CursorIcon::Crosshair);
+        assert_eq!(cursor_for(None), CursorIcon::None);
         assert_eq!(cursor_for(Some(Grab::Body)), CursorIcon::Move);
         let side = |edge| Some(Grab::Handle(Handle::Side(edge)));
         assert_eq!(cursor_for(side(Edge::Left)), CursorIcon::ResizeHorizontal);

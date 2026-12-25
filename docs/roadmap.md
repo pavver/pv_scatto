@@ -20,6 +20,7 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Objects and menus (controls, multi-level menus) | Later | ⬜ (KWin exposes windows, not controls; menus are popups and can be captured as windows) |
 | Several windows or objects in one capture (Ctrl) | M4 | ⬜ |
 | Full-screen guide lines through the pointer, contrasting with every pixel under them (user request, 2026-12-25) | M1 | 🔬 (APCA Lc 60, by lightness or by hue, G switches; behaviour tests) |
+| Region overlay without dimming, the selection frame contrasting with every pixel under it, and the guide lines as the only pointer, leaving the pointer pixel and one pixel each side free of the lines (user request, 2026-12-25) | M1 | 🔬 (same APCA colours as the guide lines; move and resize arrows only over a finished selection; behaviour tests, not run live yet) |
 | Visual feedback when a capture is taken (a short flash or shrink-to-corner animation of the captured area; optional shutter sound), like FastStone (user request, 2026-12-25) | M1 | ⬜ |
 | Repeat last capture | M1 | 🔬 (`pv_scatto repeat`: the same area, or the same whole capture) |
 | Delay before capture with a countdown | M1 | 🔬 (`--delay SECONDS`, a notification counts down) |

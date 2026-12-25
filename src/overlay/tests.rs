@@ -1,11 +1,14 @@
 //! Behaviour tests of the overlay screen: real egui frames driven through `egui_kittest`.
 
 use anyhow::{Result, anyhow};
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, pos2, vec2};
+use eframe::egui::epaint::Vertex;
+use eframe::egui::{
+    Color32, CursorIcon, Event, Key, Modifiers, PointerButton, Pos2, Shape, Vec2, pos2, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use super::guides::Tint;
+use super::guides::{Tint, guide_colour};
 use super::selection::{OnRelease, Start, Step};
 use super::view::Overlay;
 use crate::image::RgbImage;
@@ -66,13 +69,18 @@ fn drag(harness: &mut Harness<'_, Probe>, from: Pos2, to: Pos2) {
     harness.step();
     harness.hover_at(to);
     harness.step();
+    release(harness, to);
+    harness.step();
+}
+
+/// Lets go of the primary button at `at`.
+fn release(harness: &Harness<'_, Probe>, at: Pos2) {
     harness.event(Event::PointerButton {
-        pos: to,
+        pos: at,
         button: PointerButton::Primary,
         pressed: false,
         modifiers: Modifiers::NONE,
     });
-    harness.step();
 }
 
 fn click(harness: &Harness<'_, Probe>, at: Pos2, button: PointerButton) {
@@ -272,5 +280,108 @@ fn a_fixed_frame_follows_a_click_and_enter_takes_it() -> Result<()> {
         harness.state().steps,
         vec![Step::Confirm(rect((5, 10), (54, 29)))]
     );
+    Ok(())
+}
+
+/// The pointer shape the last frame asked for.
+fn cursor(harness: &Harness<'_, Probe>) -> CursorIcon {
+    harness.output().platform_output.cursor_icon
+}
+
+#[test]
+fn only_our_crosshair_shows_except_over_what_a_press_would_grab() -> Result<()> {
+    let mut harness = screen()?;
+    harness.hover_at(pos2(100.0, 50.0));
+    harness.step();
+    assert_eq!(cursor(&harness), CursorIcon::None);
+    harness.hover_at(pos2(10.0, 10.0));
+    harness.drag_at(pos2(10.0, 10.0));
+    harness.step();
+    harness.hover_at(pos2(50.0, 30.0));
+    harness.step();
+    assert_eq!(cursor(&harness), CursorIcon::None, "while drawing");
+    release(&harness, pos2(50.0, 30.0));
+    harness.step();
+    harness.step();
+    assert_eq!(cursor(&harness), CursorIcon::ResizeNwSe);
+    harness.drag_at(pos2(50.0, 30.0));
+    harness.step();
+    harness.hover_at(pos2(60.0, 40.0));
+    harness.step();
+    assert_eq!(
+        cursor(&harness),
+        CursorIcon::None,
+        "while dragging a corner"
+    );
+    release(&harness, pos2(60.0, 40.0));
+    harness.step();
+    harness.hover_at(pos2(30.0, 20.0));
+    harness.step();
+    assert_eq!(cursor(&harness), CursorIcon::Move);
+    harness.hover_at(pos2(150.0, 80.0));
+    harness.step();
+    assert_eq!(cursor(&harness), CursorIcon::None);
+    Ok(())
+}
+
+#[test]
+fn over_a_toast_the_pointer_is_not_hidden() -> Result<()> {
+    let mut harness = screen()?;
+    show_error(&mut harness, "disk full");
+    let toast = harness.get_by_label_contains("disk full").rect();
+    harness.hover_at(toast.center());
+    harness.run_steps(2);
+    assert_ne!(cursor(&harness), CursorIcon::None);
+    Ok(())
+}
+
+/// Every mesh vertex of the last frame.
+fn vertices(harness: &Harness<'_, Probe>) -> Vec<Vertex> {
+    let shapes = &harness.output().shapes;
+    let meshes = shapes.iter().filter_map(|clipped| match &clipped.shape {
+        Shape::Mesh(mesh) => Some(mesh.vertices.clone()),
+        _ => None,
+    });
+    meshes.flatten().collect()
+}
+
+/// The usual screen with the selection (10, 10)-(50, 30) drawn and the pointer far from it.
+fn selected_away() -> Result<Harness<'static, Probe>> {
+    let mut harness = screen()?;
+    drag(&mut harness, pos2(10.0, 10.0), pos2(50.0, 30.0));
+    harness.hover_at(pos2(150.0, 80.0));
+    harness.step();
+    Ok(harness)
+}
+
+#[test]
+fn the_frame_lies_just_outside_the_selection_in_a_contrasting_colour() -> Result<()> {
+    let harness = selected_away()?;
+    let [r, g, b] = guide_colour(Tint::Lightness, [128; 3]);
+    let colour = Color32::from_rgb(r, g, b);
+    let painted = vertices(&harness);
+    for corner in [pos2(9.0, 9.0), pos2(52.0, 9.0), pos2(9.0, 32.0)] {
+        let found = painted.iter().any(|v| v.pos == corner && v.color == colour);
+        assert!(found, "no frame vertex at {corner:?}");
+    }
+    Ok(())
+}
+
+/// Whether `shape` is a translucent rectangle across the whole 200 x 100 screen, one way or
+/// the other, as the bands of a dimming scrim are.
+fn is_veil(shape: &Shape) -> bool {
+    let Shape::Rect(rect) = shape else {
+        return false;
+    };
+    let across = rect.rect.width() >= 200.0 || rect.rect.height() >= 100.0;
+    across && !matches!(rect.fill.a(), 0 | 255)
+}
+
+#[test]
+fn nothing_dims_the_frozen_screen() -> Result<()> {
+    let harness = selected_away()?;
+    let shapes = &harness.output().shapes;
+    let veils = shapes.iter().filter(|clipped| is_veil(&clipped.shape));
+    assert_eq!(veils.count(), 0);
     Ok(())
 }

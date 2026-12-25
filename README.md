@@ -77,8 +77,11 @@ A translucent window comes out composited onto black.
 * Ctrl+Z or a right click discards the selection; a right click with no selection or Esc cancels, which saves nothing, prints nothing and exits with status 0;
 * Enter or a double click inside takes the selection.
 
-A crosshair pointer and two guide lines, one row and one column of physical pixels across the whole monitor, mark where the pointer is.
-Every pixel of a line is worked out from the colour under it to reach an APCA lightness contrast (Lc) of 60, in one of two ways: `lightness` keeps the hue and makes it lighter or darker, `hue` keeps the lightness and turns the hue, falling back to lighter or darker where no hue is enough (greys, many mid-tones).
+The frozen screen is never dimmed: the selection shows only by a frame one physical pixel wide just outside it, and its handles.
+There is no system pointer over the frozen screen (a toast keeps its own): two guide lines, one row and one column of physical pixels across the whole monitor, are the pointer.
+They cross at the pointer pixel but leave it and one pixel on each side of it bare, so the pixel the pointer is on shows its real colour in the middle of the gap the four arms point to; the frame and handles, drawn above the lines, can still cover that gap when the pointer is on them (while drawing, the frame runs just outside the pixel under the pointer).
+Only over a finished selection (adjust mode, fixed frame) the system pointer comes back as a move or resize arrow where a press would take hold of the selection.
+Every pixel of the guide lines and of the frame is worked out from the frozen pixel under it to reach an APCA lightness contrast (Lc) of 60, in one of two ways: `lightness` keeps the hue and makes it lighter or darker, `hue` keeps the lightness and turns the hue, falling back to lighter or darker where no hue is enough (greys, many mid-tones).
 G switches between the two while selecting; the default is set by Settings > Guide lines in the tray, or `guides = lightness` / `guides = hue` in `~/.config/pv_scatto/settings.conf`.
 
 By default the region is taken as soon as the mouse button is released after drawing it.

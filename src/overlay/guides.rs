@@ -1,9 +1,9 @@
-//! The guide lines through the pointer: the row and the column of image pixels under it, across
-//! the whole frozen screen, so each is one physical pixel wide at any scale.
+//! Lines one image pixel wide that stand out on any frozen screen: the guide lines through the
+//! pointer, which cross at it across the whole screen, and the frame just outside the selection.
+//! Being rows and columns of image pixels, they are one physical pixel wide at any scale.
 //!
-//! Each pixel of a line is worked out from the colour shown under it (the frozen pixel, dimmed
-//! by the scrim outside the selection) so that its APCA lightness contrast (`apca-w3`) reaches
-//! [`TARGET_LC`], in one of two ways the user picks, a [`Tint`]:
+//! Each pixel of a line is worked out from the frozen pixel under it so that its APCA lightness
+//! contrast (`apca-w3`) reaches [`TARGET_LC`], in one of two ways the user picks, a [`Tint`]:
 //! * lightness: keep the hue and saturation and move only the HSL lightness, towards white or
 //!   black, whichever can stand out more, to the nearest lightness that is enough;
 //! * hue: keep the saturation and lightness and turn the hue, in steps, to the nearest hue that
@@ -18,7 +18,7 @@
 
 use eframe::egui::{Color32, Mesh, Painter, Shape};
 
-use crate::geometry::{Pixel, PixelRect};
+use crate::geometry::{Pixel, PixelRect, Size};
 use crate::image::RgbImage;
 
 use super::layout::Mapping;
@@ -189,19 +189,6 @@ pub fn walk(tint: Tint, under: impl IntoIterator<Item = [u8; 3]>) -> Vec<[u8; 3]
         .collect()
 }
 
-/// `rgb` as shown under `scrim`, a premultiplied colour laid over it.
-fn under(rgb: [u8; 3], scrim: Color32) -> [u8; 3] {
-    let keep = 255 - u16::from(scrim.a());
-    let over = [scrim.r(), scrim.g(), scrim.b()];
-    let mut shown = [0; 3];
-    for ((out, &pixel), &top) in shown.iter_mut().zip(&rgb).zip(&over) {
-        let blended = u16::from(top) + (u16::from(pixel) * keep + 127) / 255;
-        // A premultiplied colour never exceeds its alpha, so this stays within a byte.
-        *out = blended.min(255) as u8;
-    }
-    shown
-}
-
 /// A run of equal colours along a line: where it starts, how many pixels, and the colour.
 type Run = (u32, u32, [u8; 3]);
 
@@ -217,80 +204,108 @@ fn runs(values: impl IntoIterator<Item = [u8; 3]>) -> Vec<Run> {
     runs
 }
 
-/// What the guide lines are drawn over.
-pub struct Backdrop<'a> {
-    pub image: &'a RgbImage,
-    /// The selection, shown undimmed.
-    pub hole: Option<PixelRect>,
-    /// The colour that dims the rest.
-    pub scrim: Color32,
+/// How many pixels each guide line leaves bare on either side of the pointer pixel.
+const GAP: u32 = 1;
+
+/// The guide lines through `at` on an image of `size`, as up to four arms (left, right, up,
+/// down): the row and the column of `at`, without `at` and [`GAP`] pixels on each side of it,
+/// so the pointer pixel shows its real colour at the centre of the gap the arms point to.
+pub fn arms(at: Pixel, size: Size) -> Vec<PixelRect> {
+    let reach = GAP + 1;
+    let row = |from: u32, to: u32| {
+        PixelRect::spanning(Pixel { x: from, y: at.y }, Pixel { x: to, y: at.y })
+    };
+    let column = |from: u32, to: u32| {
+        PixelRect::spanning(Pixel { x: at.x, y: from }, Pixel { x: at.x, y: to })
+    };
+    let before = |c: u32| c.checked_sub(reach);
+    let after = |c: u32, length: u32| Some(c + reach).filter(|&start| start < length);
+    [
+        before(at.x).map(|end| row(0, end)),
+        after(at.x, size.width()).map(|start| row(start, size.width() - 1)),
+        before(at.y).map(|end| column(0, end)),
+        after(at.y, size.height()).map(|start| column(start, size.height() - 1)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
-impl Backdrop<'_> {
-    /// The runs of guide colours over `pixels`, the `tint` way.
-    fn line(&self, tint: Tint, pixels: impl Iterator<Item = Pixel>) -> Vec<Run> {
-        let shown = pixels.filter_map(|p| {
-            let rgb = self.image.pixel(p)?;
-            let lit = self.hole.is_some_and(|hole| hole.contains(p));
-            Some(if lit { rgb } else { under(rgb, self.scrim) })
-        });
-        runs(walk(tint, shown))
-    }
+/// The frame of `rect` on an image of `size`: the pixels just outside it, so it covers none of
+/// the selected ones, cut to the image, as up to four lines (top and bottom with the corners,
+/// then left and right). Sides that touch the image edge have none.
+pub fn ring(rect: PixelRect, size: Size) -> Vec<PixelRect> {
+    let span = |a: (u32, u32), b: (u32, u32)| {
+        PixelRect::spanning(Pixel { x: a.0, y: a.1 }, Pixel { x: b.0, y: b.1 })
+    };
+    let outer = |c: u32, length: u32| Some(c + 1).filter(|&next| next < length);
+    let (left, right) = (
+        rect.left().checked_sub(1),
+        outer(rect.right(), size.width()),
+    );
+    let (top, bottom) = (
+        rect.top().checked_sub(1),
+        outer(rect.bottom(), size.height()),
+    );
+    let (from, to) = (left.unwrap_or(rect.left()), right.unwrap_or(rect.right()));
+    [
+        top.map(|y| span((from, y), (to, y))),
+        bottom.map(|y| span((from, y), (to, y))),
+        left.map(|x| span((x, rect.top()), (x, rect.bottom()))),
+        right.map(|x| span((x, rect.top()), (x, rect.bottom()))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
-/// What the lines were worked out for: the pixel they cross at, the selection and the tint.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The pixels of `segment`, a rectangle one pixel high or wide, from its first to its last.
+fn along(segment: PixelRect) -> impl Iterator<Item = Pixel> {
+    (segment.top()..=segment.bottom())
+        .flat_map(move |y| (segment.left()..=segment.right()).map(move |x| Pixel { x, y }))
+}
+
+/// What lines were worked out for: the tint and the segments, each a rectangle one pixel high
+/// or wide inside the image.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Key {
-    pub at: Pixel,
-    pub hole: Option<PixelRect>,
     pub tint: Tint,
+    pub segments: Vec<PixelRect>,
 }
 
-/// The guide lines for one [`Key`], worked out once for as long as it holds.
+/// The lines for one [`Key`], worked out once for as long as it holds.
 #[derive(Debug)]
 pub struct Lines {
     key: Key,
-    row: Vec<Run>,
-    column: Vec<Run>,
+    /// Each run of equal colours as the pixel rectangle it covers, with its colour.
+    pieces: Vec<(PixelRect, [u8; 3])>,
 }
 
 impl Lines {
-    /// The lines `key` asks for over `backdrop`, whose selection must be `key.hole`.
-    pub fn new(backdrop: &Backdrop, key: Key) -> Self {
-        let size = backdrop.image.size();
-        let Key { at, tint, .. } = key;
-        Self {
-            key,
-            row: backdrop.line(tint, (0..size.width()).map(|x| Pixel { x, y: at.y })),
-            column: backdrop.line(tint, (0..size.height()).map(|y| Pixel { x: at.x, y })),
+    /// The lines `key` asks for over the frozen `image`; a segment that does not fit the image
+    /// is left out.
+    pub fn new(image: &RgbImage, key: Key) -> Self {
+        let mut pieces = Vec::new();
+        for &segment in key.segments.iter().filter(|s| s.fits(image.size())) {
+            let pixels: Vec<Pixel> = along(segment).collect();
+            let under = pixels.iter().filter_map(|&p| image.pixel(p));
+            for (start, length, colour) in runs(walk(key.tint, under)) {
+                let (first, last) = (start as usize, (start + length - 1) as usize);
+                pieces.push((PixelRect::spanning(pixels[first], pixels[last]), colour));
+            }
         }
+        Self { key, pieces }
     }
 
     /// What these lines were worked out for.
-    pub fn key(&self) -> Key {
-        self.key
+    pub fn key(&self) -> &Key {
+        &self.key
     }
 
-    /// Each run of both lines as the pixel rectangle it covers, with its colour.
-    fn pieces(&self) -> impl Iterator<Item = (PixelRect, [u8; 3])> + '_ {
-        let Pixel { x, y } = self.key.at;
-        let across = self.row.iter().map(move |&(start, length, colour)| {
-            let last = start + length - 1;
-            let rect = PixelRect::spanning(Pixel { x: start, y }, Pixel { x: last, y });
-            (rect, colour)
-        });
-        let down = self.column.iter().map(move |&(start, length, colour)| {
-            let last = start + length - 1;
-            let rect = PixelRect::spanning(Pixel { x, y: start }, Pixel { x, y: last });
-            (rect, colour)
-        });
-        across.chain(down)
-    }
-
-    /// Paints both lines as one mesh.
+    /// Paints the lines as one mesh.
     pub fn paint(&self, painter: &Painter, mapping: &Mapping) {
         let mut mesh = Mesh::default();
-        for (rect, [r, g, b]) in self.pieces() {
+        for &(rect, [r, g, b]) in &self.pieces {
             mesh.add_colored_rect(mapping.rect_of(rect), Color32::from_rgb(r, g, b));
         }
         painter.add(Shape::mesh(mesh));
@@ -435,15 +450,6 @@ mod tests {
     }
 
     #[test]
-    fn a_scrim_darkens_what_is_under_it() {
-        let half_black = Color32::from_black_alpha(128);
-        assert_eq!(under(WHITE, half_black), [127, 127, 127]);
-        assert_eq!(under([200, 100, 0], Color32::TRANSPARENT), [200, 100, 0]);
-        let opaque = Color32::from_rgba_premultiplied(10, 20, 30, 255);
-        assert_eq!(under(BLACK, opaque), [10, 20, 30]);
-    }
-
-    #[test]
     fn equal_neighbours_make_one_run() {
         let (a, b) = ([1, 1, 1], [2, 2, 2]);
         assert_eq!(runs([a, a, b, a, a, a]), [(0, 2, a), (2, 1, b), (3, 3, a)]);
@@ -451,41 +457,77 @@ mod tests {
     }
 
     #[test]
-    fn the_selection_is_seen_undimmed_and_the_rest_through_the_scrim() -> anyhow::Result<()> {
-        let image = RgbImage::new(size(4, 1), vec![200; 12])?;
-        let backdrop = Backdrop {
-            image: &image,
-            hole: Some(rect((1, 0), (2, 0))),
-            scrim: Color32::from_black_alpha(200),
-        };
-        let key = Key {
-            at: px(1, 0),
-            hole: backdrop.hole,
-            tint: Tint::Lightness,
-        };
-        let lines = Lines::new(&backdrop, key);
-        let dimmed = by_lightness(under([200; 3], backdrop.scrim));
-        let lit = by_lightness([200; 3]);
-        assert_eq!(lines.row, [(0, 1, dimmed), (1, 2, lit), (3, 1, dimmed)]);
-        assert_eq!(lines.column, [(0, 1, lit)]);
-        assert_eq!(lines.key(), key);
-        let pieces: Vec<_> = lines.pieces().collect();
+    fn the_arms_leave_the_pointer_pixel_and_one_pixel_each_side_bare() {
         assert_eq!(
-            pieces,
+            arms(px(5, 3), size(10, 8)),
             [
-                (rect((0, 0), (0, 0)), dimmed),
-                (rect((1, 0), (2, 0)), lit),
-                (rect((3, 0), (3, 0)), dimmed),
-                (rect((1, 0), (1, 0)), lit),
+                rect((0, 3), (3, 3)),
+                rect((7, 3), (9, 3)),
+                rect((5, 0), (5, 1)),
+                rect((5, 5), (5, 7)),
             ]
         );
+        assert_eq!(
+            arms(px(0, 0), size(10, 8)),
+            [rect((2, 0), (9, 0)), rect((0, 2), (0, 7))]
+        );
+        assert_eq!(
+            arms(px(2, 6), size(10, 8)),
+            [
+                rect((0, 6), (0, 6)),
+                rect((4, 6), (9, 6)),
+                rect((2, 0), (2, 4)),
+            ]
+        );
+        assert_eq!(arms(px(1, 1), size(3, 3)), []);
+    }
+
+    #[test]
+    fn the_ring_lies_just_outside_the_selection_cut_to_the_image() {
+        assert_eq!(
+            ring(rect((2, 2), (5, 4)), size(10, 8)),
+            [
+                rect((1, 1), (6, 1)),
+                rect((1, 5), (6, 5)),
+                rect((1, 2), (1, 4)),
+                rect((6, 2), (6, 4)),
+            ]
+        );
+        assert_eq!(
+            ring(rect((0, 0), (8, 4)), size(10, 8)),
+            [rect((0, 5), (9, 5)), rect((9, 0), (9, 4))]
+        );
+        assert_eq!(ring(rect((1, 1), (8, 6)), size(10, 8)).len(), 4);
+        assert_eq!(ring(PixelRect::covering(size(10, 8)), size(10, 8)), []);
+    }
+
+    #[test]
+    fn each_segment_is_coloured_against_the_real_pixels_under_it() -> anyhow::Result<()> {
+        let (dark, light) = ([20, 20, 20], [230, 230, 230]);
+        let rgb = [dark, dark, light, dark, light, light].concat();
+        let image = RgbImage::new(size(3, 2), rgb)?;
+        let key = Key {
+            tint: Tint::Lightness,
+            segments: vec![rect((0, 0), (2, 0)), rect((2, 0), (2, 1))],
+        };
+        let lines = Lines::new(&image, key.clone());
+        let (on_dark, on_light) = (by_lightness(dark), by_lightness(light));
+        assert_eq!(
+            lines.pieces,
+            [
+                (rect((0, 0), (1, 0)), on_dark),
+                (rect((2, 0), (2, 0)), on_light),
+                (rect((2, 0), (2, 1)), on_light),
+            ]
+        );
+        assert_eq!(lines.key(), &key);
         Ok(())
     }
 
     #[test]
     fn the_lines_of_a_4k_screen_of_changing_colours_take_milliseconds() -> anyhow::Result<()> {
         let (width, height) = (3840u32, 2160u32);
-        // Every pixel a new colour, dark and light in turn and undimmed, so no colour can be
+        // Every pixel a new colour, dark and light in turn, so no colour can be
         // kept and each one is searched: the slow case.
         let rgb = (0..u64::from(width * height))
             .flat_map(|i| {
@@ -498,22 +540,15 @@ mod tests {
             })
             .collect();
         let image = RgbImage::new(size(width, height), rgb)?;
-        let all = Some(PixelRect::covering(size(width, height)));
-        let backdrop = Backdrop {
-            image: &image,
-            hole: all,
-            scrim: Color32::from_black_alpha(120),
-        };
         for tint in [Tint::Lightness, Tint::Hue] {
             let started = std::time::Instant::now();
             let key = Key {
-                at: px(700, 500),
-                hole: all,
                 tint,
+                segments: arms(px(700, 500), size(width, height)),
             };
-            let lines = Lines::new(&backdrop, key);
+            let lines = Lines::new(&image, key);
             let took = started.elapsed();
-            let count = lines.row.len() + lines.column.len();
+            let count = lines.pieces.len();
             eprintln!("guide lines of 3840x2160, {tint:?}: {took:?}, {count} runs");
             assert!(
                 took < std::time::Duration::from_secs(1),
