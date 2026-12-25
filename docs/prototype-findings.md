@@ -79,8 +79,8 @@ capture of the window rectangle), or users will get see-through window shots.
 
 So a native package needs nothing special. A Flatpak or Snap build **cannot** use
 ScreenShot2 or fake-input and would have to fall back to the portals.
-`packaging/pv_scatto.desktop` is a template with both keys, kept for older KWin
-and for parity with Spectacle. **No `.desktop` file was installed** in
+`packaging/pv_scatto.desktop` (the packaged launcher) carries neither key; older
+KWin releases that still check them are not supported. **No `.desktop` file was installed** in
 `~/.local/share/applications/`.
 
 ### Latency (release build, `--repeat 20`, single 1920x1080 output)

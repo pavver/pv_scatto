@@ -10,16 +10,16 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
-| Full screen: all screens or the active monitor | M1 | ✅ |
-| Active window, with or without decoration and shadow | M1 | ✅ |
-| Pick a window or monitor with a click | M1 | ✅ |
+| Full screen: all screens or the active monitor | M1 | 🔬 (`pv_scatto full`: the active monitor, run live; all screens ⬜) |
+| Active window, with or without decoration and shadow | M1 | 🔬 (`pv_scatto window`: with title bar, no shadow, run live; the choice ⬜) |
+| Pick a window or monitor with a click | M1 | 🔬 (`pv_scatto pick`: a window, Esc cancels; monitor ⬜) |
 | Rectangular region | M1 | 🔬 (`pv_scatto region`: frozen screen, 8 handles, keyboard, magnifier; behaviour tests and the live end-to-end run pass on one 1920x1080 monitor at scale 1) |
 | Freehand region | M1 | ⬜ |
-| Fixed-size region, customizable standard sizes, Shift+arrows to resize | M1 | ⬜ |
+| Fixed-size region, customizable standard sizes, Shift+arrows to resize | M1 | 🔬 (`pv_scatto fixed W H`, five sizes in the tray; custom sizes ⬜) |
 | Objects and menus (controls, multi-level menus) | Later | ⬜ (KWin exposes windows, not controls; menus are popups and can be captured as windows) |
 | Several windows or objects in one capture (Ctrl) | M4 | ⬜ |
-| Repeat last capture | M1 | ⬜ |
-| Delay before capture with a countdown | M1 | ⬜ |
+| Repeat last capture | M1 | 🔬 (`pv_scatto repeat`: the same area, or the same whole capture) |
+| Delay before capture with a countdown | M1 | 🔬 (`--delay SECONDS`, a notification counts down) |
 | Auto capture at intervals | M5 | ⬜ |
 | Re-select or undo while selecting (Ctrl+Z), Tab to switch the dragged corner | M1 | 🔬 (Ctrl+Z and right click discard; Tab picks the corner Shift+arrows move) |
 | Very small captures (5x5 and less) | M1 | 🔬 (down to 1x1) |
@@ -49,14 +49,14 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
-| Tray icon with capture menu | M1 | ⬜ |
-| Global hotkeys for every capture mode and tool | M1 | ⬜ |
+| Tray icon with capture menu | M1 | 🔬 (StatusNotifierItem, single instance, every function listed, planned ones greyed out) |
+| Global hotkeys for every capture mode and tool | M1 | 🔬 (XDG GlobalShortcuts portal, FastStone defaults; not run live yet) |
 | Floating capture toolbar | M1 | ⬜ |
 | Toolbar: choose visible buttons, bigger buttons, lock position, auto-hide at the top edge, hotkey to show it | M4 | ⬜ |
 | Output selector on the toolbar (editor, clipboard, file, …) | M1 | ⬜ |
 | Open file in the editor, drag and drop images onto the toolbar | M3 | ⬜ |
 | Reset toolbar position to the primary screen | M1 | ⬜ |
-| Start with the session, start minimized to tray | M1 | ⬜ |
+| Start with the session, start minimized to tray | M1 | 🔬 (`pv_scatto install` writes the XDG autostart entry; the app has no window to minimize) |
 
 ## 4. Editor and annotation
 

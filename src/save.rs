@@ -64,6 +64,21 @@ pub fn save_new(dir: &Path, stamp: &str, png: &[u8]) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Writes `contents` to `file` whole, creating its folder: a crash leaves the old file or the
+/// new one, never a part of it.
+pub fn replace(file: &Path, contents: &[u8]) -> Result<()> {
+    let dir = file
+        .parent()
+        .with_context(|| format!("{} has no folder", file.display()))?;
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let mut partial = file.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    std::fs::write(&partial, contents)
+        .with_context(|| format!("cannot write {}", partial.display()))?;
+    std::fs::rename(&partial, file).with_context(|| format!("cannot replace {}", file.display()))
+}
+
 /// Creates the first name for `stamp` in `dir` that does not exist yet.
 fn create_free(dir: &Path, stamp: &str) -> Result<(PathBuf, File)> {
     for attempt in 0..MAX_ATTEMPTS {

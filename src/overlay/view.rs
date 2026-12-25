@@ -16,7 +16,7 @@ use crate::image::RgbImage;
 
 use super::layout::{Mapping, beside_rect, handles, hit_test};
 use super::magnifier;
-use super::selection::{Direction, Grab, Handle, Input, Key, Selection, Step};
+use super::selection::{Direction, Grab, Handle, Input, Key, Selection, Start, Step};
 
 /// How far from a corner or side, in points, a press still takes hold of it.
 const REACH: f32 = du(dim::GUTTER);
@@ -32,8 +32,8 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    pub fn new(image: RgbImage) -> Self {
-        let selection = Selection::new(image.size());
+    pub fn new(image: RgbImage, start: Start) -> Self {
+        let selection = Selection::new(image.size(), start);
         Self {
             image,
             texture: None,

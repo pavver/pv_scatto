@@ -20,29 +20,31 @@ use operator_ui_egui::{Theme, apply, install_fonts};
 use crate::export::Export;
 use crate::geometry::PixelRect;
 use crate::image::RgbImage;
+use crate::install::APP_ID;
 
-use selection::Step;
+use selection::{Start, Step};
 use view::Overlay;
-
-/// The window title and Wayland app id.
-const APP_ID: &str = "pv_scatto";
 
 /// How a capture ended.
 #[derive(Debug)]
 pub enum Outcome {
-    /// The selection was saved here and copied to the clipboard.
-    Saved(PathBuf),
+    /// The `area` of the image was saved at `path` and copied to the clipboard.
+    Saved {
+        path: PathBuf,
+        area: PixelRect,
+    },
     Cancelled,
 }
 
 /// The single result the window leaves behind for [`run`].
 type Slot = Rc<RefCell<Option<Result<Outcome>>>>;
 
-/// Shows the overlay over `image` until the user confirms or cancels; `export` delivers a
-/// confirmed selection. A cancel after a failed delivery returns that failure.
-pub fn run(image: RgbImage, export: Export) -> Result<Outcome> {
+/// Shows the overlay over `image`, its selection starting as `start`, until the user confirms or
+/// cancels; `export` delivers a confirmed selection. A cancel after a failed delivery returns
+/// that failure.
+pub fn run(image: RgbImage, start: Start, export: Export) -> Result<Outcome> {
     let slot: Slot = Rc::default();
-    let app = App::new(image, export, Rc::clone(&slot));
+    let app = App::new(image, start, export, Rc::clone(&slot));
     eframe::run_native(
         APP_ID,
         native_options(),
@@ -83,9 +85,9 @@ struct App {
 }
 
 impl App {
-    fn new(image: RgbImage, export: Export, slot: Slot) -> Self {
+    fn new(image: RgbImage, start: Start, export: Export, slot: Slot) -> Self {
         Self {
-            overlay: Overlay::new(image),
+            overlay: Overlay::new(image, start),
             export,
             failure: None,
             slot,
@@ -107,7 +109,7 @@ impl App {
     /// Delivers the selection and closes, or shows the failure and stays open.
     fn confirm(&mut self, ctx: &egui::Context, rect: PixelRect) {
         match self.export.deliver(self.overlay.image(), rect) {
-            Ok(path) => self.finish(ctx, Ok(Outcome::Saved(path))),
+            Ok(path) => self.finish(ctx, Ok(Outcome::Saved { path, area: rect })),
             Err(error) => {
                 self.overlay.report_error(ctx, &error);
                 self.failure = Some(error);
@@ -155,7 +157,7 @@ mod app_tests {
         let image = RgbImage::new(size(4, 4), vec![7; 48])?;
         let export = Export::new(scratch(dir)?, stub_server(server)?);
         let slot: Slot = Rc::default();
-        Ok((App::new(image, export, Rc::clone(&slot)), slot))
+        Ok((App::new(image, Start::Draw, export, Rc::clone(&slot)), slot))
     }
 
     fn remove(dir: &str) -> Result<()> {
@@ -186,10 +188,11 @@ mod app_tests {
             &egui::Context::default(),
             Step::Confirm(rect((0, 0), (1, 1))),
         );
-        let Outcome::Saved(path) = take_result(&slot)? else {
+        let Outcome::Saved { path, area } = take_result(&slot)? else {
             return Err(anyhow!("not saved"));
         };
         assert!(path.exists());
+        assert_eq!(area, rect((0, 0), (1, 1)));
         remove("app-confirm")
     }
 

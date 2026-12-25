@@ -107,6 +107,16 @@ impl PixelRect {
         }
     }
 
+    /// The rectangle of every pixel of an image of `size`.
+    pub fn covering(size: Size) -> Self {
+        Self {
+            left: 0,
+            top: 0,
+            right: size.width - 1,
+            bottom: size.height - 1,
+        }
+    }
+
     pub fn left(self) -> u32 {
         self.left
     }

@@ -5,7 +5,7 @@ use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2, pos2, vec2}
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use super::selection::Step;
+use super::selection::{Start, Step};
 use super::view::Overlay;
 use crate::image::RgbImage;
 use crate::test_support::{rect, size};
@@ -24,10 +24,11 @@ fn image(width: u32, height: u32) -> Result<RgbImage> {
     )
 }
 
-/// A harness showing the overlay of `image` in a window of `points` at `scale` pixels per point.
-fn harness(image: RgbImage, points: Vec2, scale: f32) -> Harness<'static, Probe> {
+/// A harness showing the overlay of `image`, starting as `start`, in a window of `points` at
+/// `scale` pixels per point.
+fn harness(image: RgbImage, start: Start, points: Vec2, scale: f32) -> Harness<'static, Probe> {
     let probe = Probe {
-        overlay: Overlay::new(image),
+        overlay: Overlay::new(image, start),
         steps: Vec::new(),
     };
     Harness::builder()
@@ -48,7 +49,12 @@ fn harness(image: RgbImage, points: Vec2, scale: f32) -> Harness<'static, Probe>
 
 /// The usual screen: 200x100 points, one pixel each.
 fn screen() -> Result<Harness<'static, Probe>> {
-    Ok(harness(image(200, 100)?, vec2(200.0, 100.0), 1.0))
+    Ok(harness(
+        image(200, 100)?,
+        Start::Draw,
+        vec2(200.0, 100.0),
+        1.0,
+    ))
 }
 
 fn drag(harness: &mut Harness<'_, Probe>, from: Pos2, to: Pos2) {
@@ -188,7 +194,7 @@ fn dragging_the_inside_moves_the_selection() -> Result<()> {
 
 #[test]
 fn on_a_scale_two_screen_the_selection_counts_device_pixels() -> Result<()> {
-    let mut harness = harness(image(400, 200)?, vec2(200.0, 100.0), 2.0);
+    let mut harness = harness(image(400, 200)?, Start::Draw, vec2(200.0, 100.0), 2.0);
     drag(&mut harness, pos2(10.0, 10.0), pos2(50.0, 30.0));
     assert_eq!(
         harness.state().overlay.selection(),
@@ -217,5 +223,24 @@ fn a_drag_that_starts_on_the_toast_draws_nothing() -> Result<()> {
         toast.center() + vec2(-40.0, 30.0),
     );
     assert_eq!(harness.state().overlay.selection(), None);
+    Ok(())
+}
+
+#[test]
+fn a_fixed_frame_follows_a_click_and_enter_takes_it() -> Result<()> {
+    let start = Start::Fixed(size(50, 20));
+    let mut harness = harness(image(200, 100)?, start, vec2(200.0, 100.0), 1.0);
+    assert_eq!(
+        harness.state().overlay.selection(),
+        Some(rect((75, 40), (124, 59)))
+    );
+    harness.hover_at(pos2(30.5, 20.5));
+    click(&harness, pos2(30.5, 20.5), PointerButton::Primary);
+    harness.step();
+    press(&mut harness, Modifiers::NONE, Key::Enter);
+    assert_eq!(
+        harness.state().steps,
+        vec![Step::Confirm(rect((5, 10), (54, 29)))]
+    );
     Ok(())
 }

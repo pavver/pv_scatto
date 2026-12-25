@@ -46,6 +46,9 @@ pub fn readout(at: Pixel, [r, g, b]: [u8; 3]) -> [String; 3] {
     ]
 }
 
+/// The readout type: the largest regular token, in scale with the zoomed square.
+const READOUT: Type = Type::ScreenTitle;
+
 /// Points per zoomed pixel: twice the gutter, so the square is large enough to read pixels at.
 const CELL: f32 = 2.0 * du(dim::GUTTER);
 
@@ -63,7 +66,7 @@ pub fn paint(ui: &Ui, painter: &Painter, zoom: &Zoom<'_>, pointer: Pos2, theme: 
     };
     let palette = theme.palette;
     let lines = readout(zoom.at, rgb).map(|line| {
-        let text = theme.rich(line, TextStyle::of(Type::Caption), palette.text_primary);
+        let text = theme.rich(line, TextStyle::of(READOUT), palette.text_primary);
         galley(ui, text)
     });
     let heights = lines.each_ref().map(|line| line.size().y);

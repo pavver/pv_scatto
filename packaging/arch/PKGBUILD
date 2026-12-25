@@ -56,6 +56,8 @@ package() {
   install -Dm755 target/release/pv_scatto "$pkgdir/usr/bin/pv_scatto"
   install -Dm644 packaging/pv_scatto.desktop \
     "$pkgdir/usr/share/applications/pv_scatto.desktop"
+  # The tray app starts with the session.
+  install -Dm644 packaging/pv_scatto.desktop "$pkgdir/etc/xdg/autostart/pv_scatto.desktop"
   install -Dm644 LICENSE-MIT "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
   install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
 }

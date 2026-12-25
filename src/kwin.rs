@@ -27,24 +27,75 @@ const INTERFACE: &str = "org.kde.KWin.ScreenShot2";
 /// The reply metadata of a ScreenShot2 call.
 type Metadata = HashMap<String, OwnedVariant>;
 
+/// The error KWin answers when the user cancels a pick.
+const CANCELLED: &str = "org.kde.KWin.ScreenShot2.Error.Cancelled";
+
+/// `kind` of `CaptureInteractive` that picks a window.
+const PICK_WINDOW: u32 = 0;
+
+/// A ScreenShot2 capture call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Call {
+    ActiveScreen,
+    ActiveWindow,
+    /// KWin asks the user to click a window, then captures it.
+    PickWindow,
+}
+
+impl Call {
+    fn method(self) -> &'static str {
+        match self {
+            Self::ActiveScreen => "CaptureActiveScreen",
+            Self::ActiveWindow => "CaptureActiveWindow",
+            Self::PickWindow => "CaptureInteractive",
+        }
+    }
+}
+
 /// Captures KWin's active monitor (the one with focus, or with the pointer when "active screen
 /// follows mouse" is on) in device pixels, without the cursor.
 pub fn capture_active_screen() -> Result<RgbImage> {
-    zbus::block_on(capture("CaptureActiveScreen"))
+    zbus::block_on(capture(Call::ActiveScreen))
 }
 
-/// Calls a ScreenShot2 `method` that takes only the options and the pipe, and decodes the image.
-async fn capture(method: &str) -> Result<RgbImage> {
+/// Captures the active window with its title bar and without its shadow, in device pixels.
+/// A translucent window comes out composited onto black.
+pub fn capture_active_window() -> Result<RgbImage> {
+    zbus::block_on(capture(Call::ActiveWindow))
+}
+
+/// Lets the user click a window and captures it like [`capture_active_window`]; none when the
+/// user cancels with Esc or a right click. The call waits for the user however long it takes:
+/// KWin stays in pick mode until they answer, so giving up early would leave it there.
+pub fn pick_window() -> Result<Option<RgbImage>> {
+    match zbus::block_on(capture(Call::PickWindow)) {
+        Err(error) if is_cancelled(&error) => Ok(None),
+        result => result.map(Some),
+    }
+}
+
+/// Whether `error` is KWin's answer to a cancelled pick.
+fn is_cancelled(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<zbus::Error>(),
+            Some(zbus::Error::MethodError(name, _, _)) if name.as_str() == CANCELLED
+        )
+    })
+}
+
+/// Makes one capture call and decodes the image.
+async fn capture(call: Call) -> Result<RgbImage> {
     let connection = Connection::session()
         .await
         .context("cannot connect to the D-Bus session bus")?;
-    let (metadata, data) = call(&connection, method).await?;
+    let (metadata, data) = self::call(&connection, call).await?;
     parse_reply(&metadata, &data)
 }
 
-/// Calls `method` with the options and a fresh pipe; returns the reply metadata and the bytes
-/// KWin wrote into the pipe.
-async fn call(connection: &Connection, method: &str) -> Result<(Metadata, Vec<u8>)> {
+/// Makes `call` with the options and a fresh pipe; returns the reply metadata and the bytes KWin
+/// wrote into the pipe.
+async fn call(connection: &Connection, call: Call) -> Result<(Metadata, Vec<u8>)> {
     let (mut reader, writer) = std::io::pipe().context("cannot create a pipe")?;
     // Drain the pipe concurrently: KWin writes after replying, and images are far larger than
     // the pipe buffer.
@@ -54,18 +105,27 @@ async fn call(connection: &Connection, method: &str) -> Result<(Metadata, Vec<u8
     });
     let options = HashMap::from([
         ("include-cursor", Variant::from(false)),
+        ("include-decoration", Variant::from(true)),
+        ("include-shadow", Variant::from(false)),
         ("native-resolution", Variant::from(true)),
         ("hide-caller-windows", Variant::from(true)),
     ]);
-    let reply = connection
-        .call_method(
-            Some(SERVICE),
-            PATH,
-            Some(INTERFACE),
-            method,
-            &(options, Fd::from(&writer)),
-        )
-        .await;
+    let method = call.method();
+    let pipe = Fd::from(&writer);
+    let reply = match call {
+        Call::PickWindow => {
+            let body = (PICK_WINDOW, options, pipe);
+            connection
+                .call_method(Some(SERVICE), PATH, Some(INTERFACE), method, &body)
+                .await
+        }
+        Call::ActiveScreen | Call::ActiveWindow => {
+            let body = (options, pipe);
+            connection
+                .call_method(Some(SERVICE), PATH, Some(INTERFACE), method, &body)
+                .await
+        }
+    };
     // Close our copy of the write end so the reader sees EOF once KWin is done.
     drop(writer);
     let metadata = reply
@@ -182,6 +242,30 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    fn method_error(name: &str) -> Result<anyhow::Error> {
+        let name = zbus::names::OwnedErrorName::try_from(name.to_owned())?;
+        let call = zbus::message::Message::method_call("/", "M").build(&())?;
+        let error = zbus::Error::MethodError(name, None, call);
+        Ok(anyhow::Error::new(error).context("KWin CaptureInteractive failed"))
+    }
+
+    #[test]
+    fn only_kwins_cancel_answer_counts_as_cancelled() -> Result<()> {
+        assert!(is_cancelled(&method_error(CANCELLED)?));
+        assert!(!is_cancelled(&method_error(
+            "org.kde.KWin.ScreenShot2.Error.InvalidWindow"
+        )?));
+        assert!(!is_cancelled(&anyhow!("cannot create a pipe")));
+        Ok(())
+    }
+
+    #[test]
+    fn each_call_uses_its_kwin_method() {
+        assert_eq!(Call::ActiveScreen.method(), "CaptureActiveScreen");
+        assert_eq!(Call::ActiveWindow.method(), "CaptureActiveWindow");
+        assert_eq!(Call::PickWindow.method(), "CaptureInteractive");
     }
 
     #[test]

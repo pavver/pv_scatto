@@ -98,18 +98,65 @@ enum State {
     },
 }
 
+/// How a selection starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// Empty, for the user to draw.
+    Draw,
+    /// A frame of this size, centred, for the user to position.
+    Fixed(Size),
+}
+
+/// Whether the user draws the selection or positions a frame of a given size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Drawn,
+    /// The frame is always there: it cannot be discarded, and a press outside moves it.
+    Fixed,
+}
+
 /// The selection on an image of a known size.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
     bounds: Size,
+    kind: Kind,
     state: State,
 }
 
 impl Selection {
-    pub fn new(bounds: Size) -> Self {
+    pub fn new(bounds: Size, start: Start) -> Self {
+        match start {
+            Start::Draw => Self {
+                bounds,
+                kind: Kind::Drawn,
+                state: State::Empty,
+            },
+            Start::Fixed(size) => Self::fixed(bounds, size),
+        }
+    }
+
+    /// A frame of `size`, cut to the image, centred and ready to take; the user moves it.
+    fn fixed(bounds: Size, size: Size) -> Self {
+        let (width, height) = (
+            size.width().min(bounds.width()),
+            size.height().min(bounds.height()),
+        );
+        let left = (bounds.width() - width) / 2;
+        let top = (bounds.height() - height) / 2;
+        let rect = PixelRect::spanning(
+            Pixel { x: left, y: top },
+            Pixel {
+                x: left + width - 1,
+                y: top + height - 1,
+            },
+        );
         Self {
             bounds,
-            state: State::Empty,
+            kind: Kind::Fixed,
+            state: State::Chosen(Chosen {
+                rect,
+                corner: Corner::BottomRight,
+            }),
         }
     }
 
@@ -150,7 +197,9 @@ impl Selection {
             return Step::Cancel;
         }
         if key == Key::Undo {
-            self.state = State::Empty;
+            if self.kind == Kind::Drawn {
+                self.state = State::Empty;
+            }
             return Step::Continue;
         }
         let State::Chosen(chosen) = &mut self.state else {
@@ -167,9 +216,10 @@ impl Selection {
         Step::Continue
     }
 
-    /// A right click discards the selection; with nothing to discard it cancels the capture.
+    /// A right click discards the selection; with nothing to discard, or a fixed frame, it
+    /// cancels the capture.
     fn secondary_click(&mut self) -> Step {
-        if self.rect().is_none() {
+        if self.rect().is_none() || self.kind == Kind::Fixed {
             return Step::Cancel;
         }
         self.state = State::Empty;
@@ -196,6 +246,16 @@ impl Selection {
                 last: at,
                 rect: from.rect,
             },
+            (State::Chosen(from), None) if self.kind == Kind::Fixed => {
+                let rect = centred(from.rect, at, self.bounds);
+                State::Adjusting {
+                    from: Chosen { rect, ..from },
+                    grab: Grab::Body,
+                    start: at,
+                    last: at,
+                    rect,
+                }
+            }
             (State::Chosen(kept), None) => State::Pressed {
                 anchor: at,
                 kept: Some(kept),
@@ -275,6 +335,16 @@ fn nudged(chosen: Chosen, direction: Direction, resize: bool, bounds: Size) -> P
     chosen.rect.edge_moved(edge, dx + dy, bounds)
 }
 
+/// `rect` moved so its centre is at `at`, stopped at the sides of an image of `bounds`.
+fn centred(rect: PixelRect, at: Pixel, bounds: Size) -> PixelRect {
+    let centre = |start: u32, length: u32| i64::from(start) + i64::from(length / 2);
+    rect.translated(
+        i64::from(at.x) - centre(rect.left(), rect.width()),
+        i64::from(at.y) - centre(rect.top(), rect.height()),
+        bounds,
+    )
+}
+
 /// `rect` after dragging `grab` from `start` to `to`.
 fn adjusted(rect: PixelRect, grab: Grab, start: Pixel, to: Pixel, bounds: Size) -> PixelRect {
     match grab {
@@ -340,7 +410,7 @@ mod tests {
 
     /// A selection drawn from (10, 10) to (20, 15).
     fn drawn() -> Selection {
-        let mut selection = Selection::new(bounds());
+        let mut selection = Selection::new(bounds(), Start::Draw);
         run(
             &mut selection,
             &[
@@ -362,7 +432,7 @@ mod tests {
 
     #[test]
     fn the_rectangle_follows_the_pointer_while_drawing() {
-        let mut selection = Selection::new(bounds());
+        let mut selection = Selection::new(bounds(), Start::Draw);
         selection.apply(press(30, 30));
         selection.apply(Input::Move(px(25, 40)));
         assert_eq!(selection.rect(), Some(rect((25, 30), (30, 40))));
@@ -373,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_click_without_moving_draws_nothing() {
-        let mut selection = Selection::new(bounds());
+        let mut selection = Selection::new(bounds(), Start::Draw);
         run(
             &mut selection,
             &[press(5, 5), Input::Move(px(5, 5)), Input::Release],
@@ -383,7 +453,7 @@ mod tests {
 
     #[test]
     fn coming_back_to_the_start_pixel_selects_one_pixel() {
-        let mut selection = Selection::new(bounds());
+        let mut selection = Selection::new(bounds(), Start::Draw);
         run(
             &mut selection,
             &[
@@ -577,7 +647,7 @@ mod tests {
 
     #[test]
     fn enter_confirms_a_finished_selection_only() {
-        let mut empty = Selection::new(bounds());
+        let mut empty = Selection::new(bounds(), Start::Draw);
         assert_eq!(empty.apply(key(Key::Confirm)), Step::Continue);
         let mut selection = drawn();
         assert_eq!(
@@ -602,7 +672,7 @@ mod tests {
     #[test]
     fn escape_cancels_at_any_time() {
         assert_eq!(
-            Selection::new(bounds()).apply(key(Key::Cancel)),
+            Selection::new(bounds(), Start::Draw).apply(key(Key::Cancel)),
             Step::Cancel
         );
         assert_eq!(drawn().apply(key(Key::Cancel)), Step::Cancel);
@@ -622,7 +692,7 @@ mod tests {
 
     #[test]
     fn keys_wait_while_the_button_is_down() {
-        let mut selection = Selection::new(bounds());
+        let mut selection = Selection::new(bounds(), Start::Draw);
         run(&mut selection, &[press(10, 10), Input::Move(px(20, 20))]);
         assert_eq!(selection.apply(key(Key::Confirm)), Step::Continue);
         selection.apply(arrow(Direction::Right, false));
@@ -639,5 +709,68 @@ mod tests {
         selection.apply(press(60, 60));
         selection.apply(Input::Move(px(13, 12)));
         assert_eq!(selection.rect(), Some(rect((11, 10), (21, 15))));
+    }
+
+    /// A 30x20 frame on the 100x80 image.
+    fn frame() -> Selection {
+        Selection::new(bounds(), Start::Fixed(size(30, 20)))
+    }
+
+    #[test]
+    fn a_fixed_frame_starts_centred_and_ready_to_take() {
+        let mut selection = frame();
+        assert_eq!(selection.rect(), Some(rect((35, 30), (64, 49))));
+        assert_eq!(selection.active_corner(), Some(Corner::BottomRight));
+        assert_eq!(
+            selection.apply(key(Key::Confirm)),
+            Step::Confirm(rect((35, 30), (64, 49)))
+        );
+    }
+
+    #[test]
+    fn a_fixed_frame_larger_than_the_image_is_cut_to_it() {
+        let selection = Selection::new(bounds(), Start::Fixed(size(200, 10)));
+        assert_eq!(selection.rect(), Some(rect((0, 35), (99, 44))));
+    }
+
+    #[test]
+    fn arrows_move_a_fixed_frame_and_shift_arrows_resize_it() {
+        let mut selection = frame();
+        run(
+            &mut selection,
+            &[
+                arrow(Direction::Left, false),
+                arrow(Direction::Right, true),
+                arrow(Direction::Down, true),
+            ],
+        );
+        assert_eq!(selection.rect(), Some(rect((34, 30), (64, 50))));
+    }
+
+    #[test]
+    fn a_press_outside_a_fixed_frame_centres_it_there_and_a_drag_moves_it() {
+        let mut selection = frame();
+        selection.apply(press(80, 70));
+        assert_eq!(selection.rect(), Some(rect((65, 60), (94, 79))));
+        selection.apply(Input::Move(px(70, 70)));
+        selection.apply(Input::Release);
+        assert_eq!(selection.rect(), Some(rect((55, 60), (84, 79))));
+        assert_eq!(selection.active_corner(), Some(Corner::BottomRight));
+    }
+
+    #[test]
+    fn a_fixed_frame_stays_inside_the_image_when_centred_at_its_edge() {
+        let mut selection = frame();
+        selection.apply(press(2, 1));
+        selection.apply(Input::Release);
+        assert_eq!(selection.rect(), Some(rect((0, 0), (29, 19))));
+    }
+
+    #[test]
+    fn a_fixed_frame_cannot_be_discarded_so_a_right_click_cancels() {
+        let mut selection = frame();
+        assert_eq!(selection.apply(key(Key::Undo)), Step::Continue);
+        assert_eq!(selection.rect(), Some(rect((35, 30), (64, 49))));
+        assert_eq!(selection.apply(Input::SecondaryClick), Step::Cancel);
     }
 }
