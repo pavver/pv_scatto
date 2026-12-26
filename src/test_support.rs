@@ -55,7 +55,6 @@ pub fn counting() -> RgbImage {
 /// capture waits for a line on stdin and appends `stopped` and that line, and a recording
 /// appends `got` and each line on stdin until `stop`.
 pub fn fake_pv_scatto(dir: &Path) -> Result<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     let exe = dir.join("fake_pv_scatto");
     let args = dir.join("args");
     let script = format!(
@@ -65,9 +64,16 @@ pub fn fake_pv_scatto(dir: &Path) -> Result<PathBuf> {
          [ \"$line\" = stop ] && break; done;; esac\nexit 0\n",
         args = args.display()
     );
-    std::fs::write(&exe, script)?;
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;
+    executable(&exe, &script)?;
     Ok(exe)
+}
+
+/// Writes `script` to `path` and makes it executable; returns the path.
+pub fn executable(path: &Path, script: &str) -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, script)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    Ok(path.to_owned())
 }
 
 /// Waits up to five seconds until `done` holds; returns whether it did.

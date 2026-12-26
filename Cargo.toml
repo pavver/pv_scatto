@@ -16,6 +16,7 @@ emath = { version = "0.38", features = ["serde"] }
 fontdb = "0.24"
 futures-core = "0.3.34"
 harfrust = "0.15"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 ksni = { version = "0.4.0", default-features = false, features = ["blocking", "zruntime"] }
 operator-ui-egui = { git = "https://github.com/pavver/operator-design-system", rev = "25e73ed", default-features = false, features = ["button-group", "checkbox", "dialog", "icon-button", "menu", "popover", "segmented-control", "slider", "text-field", "toast", "tooltip", "value-fields"] }
 png = "0.18.1"

@@ -10,7 +10,7 @@ use std::process::{Child, Command, Stdio};
 use anyhow::{Context, Result};
 
 use crate::launcher::show_failure;
-use crate::portal::{Choose, choose_png};
+use crate::portal::{Choose, choose_image};
 
 /// A command running `exe` in its own process group, so it outlives its caller, and in `/`, so
 /// it keeps no folder of the caller busy however long it lives.
@@ -39,7 +39,7 @@ pub fn launch<S: AsRef<OsStr>>(exe: &Path, args: &[S], what: &str) {
 }
 
 /// Waits for `child` on a thread of its own, so it does not stay a zombie.
-fn reap(mut child: Child, what: String) {
+pub fn reap(mut child: Child, what: String) {
     std::thread::spawn(move || {
         if let Err(error) = child.wait() {
             show_failure(&format!("{what} was lost"), &format!("{error:#}"));
@@ -47,11 +47,11 @@ fn reap(mut child: Child, what: String) {
     });
 }
 
-/// Asks for a PNG through the portal's file chooser titled `title`, off the caller's thread, and
+/// Asks for an image through the portal's file chooser titled `title`, off the caller's thread, and
 /// opens it with `exe <word> <file>`; says why when that cannot start.
 pub fn open_chosen(exe: PathBuf, word: &'static str, title: &'static str) {
     std::thread::spawn(move || {
-        let opened = choose_png(Choose::Open, title).and_then(|chosen| {
+        let opened = choose_image(Choose::Open, title).and_then(|chosen| {
             chosen
                 .map(|file| start(&exe, &[OsStr::new(word), file.as_os_str()]))
                 .transpose()

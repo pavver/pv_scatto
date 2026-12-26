@@ -29,7 +29,7 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Very small captures (5x5 and less) | M1 | 🔬 (down to 1x1) |
 | Include or hide the mouse pointer | M1 | ✅ |
 | Flatten translucent windows onto a solid colour (**new**) | M1 | ⬜ (region captures are opaque already: they crop the composited monitor) |
-| Capture text (OCR), e.g. with Tesseract | M5 | ⬜ |
+| Capture text (OCR), e.g. with Tesseract | M5 | 🔬 (editor Share menu: the whole image through `tesseract` to the clipboard; a selected area ⬜) |
 | Import from clipboard | M3 | ⬜ |
 | Acquire from scanner (SANE) | Later | ⬜ |
 
@@ -81,9 +81,9 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Blur and pixelate | M3 | 🔬 (core: rectangular regions, blur radius and block size) |
 | Magnifier object (zoomed inset) | M3 | ⬜ |
 | Spotlight (dim everything but a region) | M3 | ⬜ |
-| Caption (bar with text above or below the image) | M3 | ⬜ |
-| Watermark image | M5 | ⬜ |
-| Date and time stamp | M3 | ⬜ |
+| Caption (bar with text above or below the image) | M3 | 🔬 (Effects menu: a dark bar and an editable text object) |
+| Watermark image | M5 | 🔬 (Effects menu: an image file blended into the bottom-right corner; watermark text too) |
+| Date and time stamp | M3 | 🔬 (Effects menu: an editable text in the bottom-right corner) |
 | Eraser, clone tool, fill with colour (tolerance, transparent fill) | M3 | ⬜ |
 | Select canvas: crop, copy, cut, paste, delete, fill | M3 | 🔬 (core: crop, objects keep their place on the picture; the rest ⬜) |
 | Multi-select, align, bring to front or send to back, flip, rotate objects | M3 | 🔬 (core: front, back, one step up or down; multi-select, align, flip, rotate ⬜) |
@@ -100,12 +100,12 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
-| Resize by pixels or percent, quick 25/50/75/200% | M3 | ⬜ |
-| Crop, canvas size, expand canvas | M3 | ⬜ |
+| Resize by pixels or percent, quick 25/50/75/200% | M3 | 🔬 (Image menu: percent or pixels, keep aspect; quick buttons ⬜) |
+| Crop, canvas size, expand canvas | M3 | 🔬 (crop tool; Image menu: canvas size with margins in a colour) |
 | Remove or insert a horizontal or vertical strip | M5 | ⬜ |
-| Rotate by 90° steps and by any angle, flip | M3 | ⬜ |
-| Adjust colours and lighting, sharpen, blur, sepia, negative, grayscale | M5 | ⬜ |
-| Edge effects: drop shadow, frame, torn edge, fade edge, reflection | M5 | ⬜ |
+| Rotate by 90° steps and by any angle, flip | M3 | 🔬 (Image menu: 90° steps and flips; any angle ⬜) |
+| Adjust colours and lighting, sharpen, blur, sepia, negative, grayscale | M5 | 🔬 (Effects menu: brightness and contrast, sharpen, negative, grayscale on the whole image; on a selected area, sepia ⬜) |
+| Edge effects: drop shadow, frame, torn edge, fade edge, reflection | M5 | 🔬 (Effects menu: drop shadow, border with shadow, torn bottom edge, rounded corners; fade edge, reflection ⬜) |
 | Artistic effects: oil painting, sketch | Later | ⬜ |
 | Reduce to 256 colours | Later | ⬜ |
 | Join images side by side, combine several images into one | M5 | ⬜ |
@@ -117,16 +117,16 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Clipboard | M1 | ✅ |
 | File, with auto save to a folder and folder history | M1 | 🔬 (`~/Pictures/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.png`); folder history ⬜ |
 | File name templates: date, time, counter reset per day, random characters, user and host name | M1 | ⬜ |
-| Formats: PNG, JPEG (quality, subsampling), WebP, BMP, GIF, TIFF, PDF | M1 (PNG, JPEG, WebP), M5 (rest) | ⬜ |
+| Formats: PNG, JPEG (quality, subsampling), WebP, BMP, GIF, TIFF, PDF | M1 (PNG, JPEG, WebP), M5 (rest) | 🔬 (save and open all, `save_format`, `jpeg_quality`; WebP lossless only; PDF one A4 page; subsampling ⬜) |
 | Open in the editor, or skip the editor and go straight to drawing | M1 | 🔬 (`after_capture = editor` (default) or `save`; tray Settings) |
 | Pin to screen (always-on-top floating capture) | M4 | 🔬 (`pv_scatto pin FILE`, editor toolbar, tray: move, zoom, opacity, Copy/Save/Edit menu; Plasma on Wayland keeps it on top only with a KWin window rule) |
-| Open with an external program ("Edit with" list) | M3 | ⬜ |
-| Print: preview, header and footer, copies, split long images over pages, batch | M5 | ⬜ |
+| Open with an external program ("Edit with" list) | M3 | 🔬 (Share menu: the portal's Open with dialog; a kept list ⬜) |
+| Print: preview, header and footer, copies, split long images over pages, batch | M5 | 🔬 (Share menu: the desktop's dialog through the XDG Print portal, one A4 page; header, footer, splitting, batch ⬜) |
 | Several captures into one PDF; page size, margins, quality | M5 | ⬜ |
 | Upload: FTP/SFTP or a custom upload command, keep a local copy | M5 | ⬜ |
-| Email: attach to a new message through the mail client (`xdg-email`) | M5 | ⬜ |
+| Email: attach to a new message through the mail client (`xdg-email`) | M5 | 🔬 (Share menu; also Copy the file path) |
 | Word, Excel, PowerPoint, OneNote | ➖ | Windows Office integrations; LibreOffice users can paste from the clipboard |
-| Capture history with search (**new**) | M4 | 🔬 (`pv_scatto history`: newest 100 PNGs with thumbnails, open, copy, move to the trash; search ⬜) |
+| Capture history with search (**new**) | M4 | 🔬 (`pv_scatto history`: newest 100 images with thumbnails, open, copy, move to the trash; search ⬜) |
 
 ## 7. Screen tools
 

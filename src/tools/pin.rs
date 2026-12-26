@@ -184,7 +184,7 @@ impl Pin {
     }
 
     fn save(&self) -> Result<String> {
-        let path = output::save_in(&self.image, &self.outputs.folder)?;
+        let path = output::save_in(&self.image, &self.outputs.folder, self.outputs.encoding)?;
         Ok(format!("Saved {}", path.display()))
     }
 
@@ -361,6 +361,7 @@ mod tests {
         let outputs = Outputs {
             folder: scratch(dir)?,
             server: stub_server(stub)?,
+            encoding: crate::output::format::Encoding::default(),
         };
         Ok(Pin::new(counting(), outputs))
     }
@@ -444,6 +445,7 @@ mod tests {
         let outputs = Outputs {
             folder: scratch("pin-menu")?,
             server: stub_server(Stub::Ready)?,
+            encoding: crate::output::format::Encoding::default(),
         };
         let image = RgbImage::new(size(300, 200), vec![90; 3 * 300 * 200])?;
         let mut harness = harness(Pin::new(image, outputs));

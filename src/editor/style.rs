@@ -138,8 +138,12 @@ impl Opacity {
     pub const FULL: Self = Self(100);
 
     /// The opacity, or `None` outside 1..=100.
-    pub fn percent(percent: u8) -> Option<Self> {
-        (1..=100).contains(&percent).then_some(Self(percent))
+    pub const fn percent(percent: u8) -> Option<Self> {
+        if percent >= 1 && percent <= 100 {
+            Some(Self(percent))
+        } else {
+            None
+        }
     }
 
     /// The opacity as a fraction in `0.01..=1.0`.

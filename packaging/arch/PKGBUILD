@@ -18,6 +18,13 @@ depends=(
   'libglvnd'
   'libxkbcommon'
   'wayland'
+  'xdg-desktop-portal-kde'
+)
+optdepends=(
+  'tesseract: read text from a capture (OCR)'
+  'tesseract-data-eng: English text recognition'
+  'tesseract-data-ukr: Ukrainian text recognition'
+  'xdg-utils: send a capture by email'
 )
 makedepends=('cargo' 'git')
 provides=("$_name")

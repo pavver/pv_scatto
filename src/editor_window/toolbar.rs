@@ -1,5 +1,6 @@
 //! The editor's toolbar, composed from design-system parts until it has a Toolbar: groups of
-//! IconButtons (each names itself in its tooltip) for the outputs, history, tools and zoom.
+//! IconButtons (each names itself in its tooltip) for the outputs, history, the Image, Effects
+//! and Share menus, tools and zoom.
 
 use eframe::egui::Ui;
 use operator_ui_egui::components::button_group::ButtonGroup;
@@ -118,6 +119,7 @@ pub fn show(ui: &mut Ui, icons: &Icons, state: &State) -> Option<Command> {
             },
         ];
         pressed = pressed.or(group(ui, "pv-history", &history));
+        pressed = pressed.or(super::menus::show(ui, icons));
         pressed = pressed.or(tools(ui, icons, state.tool));
         let zoom = [
             Button {

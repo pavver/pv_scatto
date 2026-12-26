@@ -3,6 +3,7 @@
 
 use eframe::egui::{Event, Key, Modifiers};
 
+use super::menus::{ImageAction, Share};
 use super::tool::Tool;
 
 /// One request to the editor.
@@ -27,6 +28,10 @@ pub enum Command {
     Copy,
     /// Shows the image in a pin window of its own.
     Pin,
+    /// An entry of the Image or Effects menu.
+    Image(ImageAction),
+    /// An entry of the Share menu.
+    Share(Share),
 }
 
 /// How far Shift+arrow nudges, in image pixels.

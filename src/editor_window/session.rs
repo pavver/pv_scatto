@@ -12,13 +12,14 @@ use crate::editor::project::Contents;
 use crate::editor::render::render;
 use crate::editor::{output, project};
 use crate::image::RgbImage;
-use crate::save::{PNG, file_name};
+use crate::output::format::Encoding;
+use crate::save::file_name;
 
 /// A document as it was opened, and the files it came from.
 #[derive(Debug, PartialEq)]
 pub struct Opened {
     pub document: Document,
-    /// The plain PNG it was opened from; Save writes it back.
+    /// The plain image it was opened from; Save writes it back.
     pub image_file: Option<PathBuf>,
     /// The project file it was opened from; Save project writes it back.
     pub project_file: Option<PathBuf>,
@@ -34,7 +35,7 @@ impl Opened {
         }
     }
 
-    /// The bytes of the PNG `file` read from `path`: a plain image or a project.
+    /// The bytes of the image `file` read from `path`: a plain image or a project.
     pub fn file(path: &Path, file: &[u8]) -> Result<Self> {
         let open = || -> Result<Self> {
             let path = Some(path.to_owned());
@@ -69,6 +70,8 @@ pub struct Outputs {
     pub folder: PathBuf,
     /// The pv_scatto executable that serves the clipboard.
     pub server: PathBuf,
+    /// The format of files that have no name yet, and the JPEG quality.
+    pub encoding: Encoding,
 }
 
 /// The open document, its history and its files.
@@ -100,6 +103,11 @@ impl Session {
         self.history.document()
     }
 
+    /// How new files are written.
+    pub fn encoding(&self) -> Encoding {
+        self.outputs.encoding
+    }
+
     /// Whether the document changed since it was opened or last saved.
     pub fn unsaved(&self) -> bool {
         self.saved != *self.document()
@@ -125,22 +133,29 @@ impl Session {
         format!("{mark}{name} - pv_scatto")
     }
 
-    /// The file name Save as proposes: the PNG's own name, else a new capture's name for `stamp`.
+    /// The file name Save as proposes: the image's own name, else a new capture's name for
+    /// `stamp` in the save format.
     pub fn proposed_name(&self, stamp: &str) -> String {
         self.image_file
             .as_ref()
             .and_then(|path| path.file_name())
             .map_or_else(
-                || file_name(stamp, 0, PNG),
+                || file_name(stamp, 0, self.outputs.encoding.format.extension()),
                 |name| name.to_string_lossy().into_owned(),
             )
     }
 
-    fn rendered(&self, fonts: &Fonts) -> Result<RgbImage> {
+    /// The pv_scatto executable that serves the clipboard.
+    pub fn server(&self) -> &Path {
+        &self.outputs.server
+    }
+
+    /// The finished image: the document with its objects drawn in.
+    pub fn rendered(&self, fonts: &Fonts) -> Result<RgbImage> {
         Ok(render(self.document(), fonts)?.image)
     }
 
-    /// Saves the image: over the PNG it came from or was saved as; a project opened and not
+    /// Saves the image: over the image file it came from or was saved as; a project opened and not
     /// saved as an image since saves as that project; else a new file in the screenshot folder.
     /// Returns where.
     pub fn save(&mut self, fonts: &Fonts) -> Result<PathBuf> {
@@ -150,10 +165,10 @@ impl Session {
         let image = self.rendered(fonts)?;
         let path = match &self.image_file {
             Some(path) => {
-                output::save_as(&image, path)?;
+                output::save_as(&image, path, self.outputs.encoding.jpeg_quality)?;
                 path.clone()
             }
-            None => output::save_in(&image, &self.outputs.folder)?,
+            None => output::save_in(&image, &self.outputs.folder, self.outputs.encoding)?,
         };
         self.image_file = Some(path.clone());
         self.mark_saved();
@@ -165,9 +180,21 @@ impl Session {
         self.kept = true;
     }
 
-    /// Saves the image as the PNG `path`, which Save then writes.
+    /// A file holding the image as it is now, to hand to another program: the file it was
+    /// opened from or saved to while nothing changed since, else the file Save writes.
+    pub fn shared_file(&mut self, fonts: &Fonts) -> Result<PathBuf> {
+        if !self.unsaved()
+            && let Some(file) = self.image_file.as_ref().or(self.project_file.as_ref())
+        {
+            return Ok(file.clone());
+        }
+        self.save(fonts)
+    }
+
+    /// Saves the image as `path`, in the format its extension names, which Save then writes.
     pub fn save_as(&mut self, fonts: &Fonts, path: &Path) -> Result<()> {
-        output::save_as(&self.rendered(fonts)?, path)?;
+        let quality = self.outputs.encoding.jpeg_quality;
+        output::save_as(&self.rendered(fonts)?, path, quality)?;
         self.image_file = Some(path.to_owned());
         self.mark_saved();
         Ok(())
@@ -216,6 +243,7 @@ mod tests {
         let outputs = Outputs {
             folder: dir.to_owned(),
             server: stub_server(stub)?,
+            encoding: Encoding::default(),
         };
         Ok(Session::new(opened, outputs))
     }
@@ -285,8 +313,37 @@ mod tests {
         assert!(!session.unsaved());
         draw(&mut session)?;
         assert_eq!(session.save(fonts())?, chosen);
-        assert!(session.save_as(fonts(), &dir.join("mine.jpg")).is_err());
+        assert!(session.save_as(fonts(), &dir.join("mine.xcf")).is_err());
         assert_eq!(session.proposed_name("stamp"), "mine.png");
+        session.save_as(fonts(), &dir.join("mine.jpg"))?;
+        assert_eq!(session.proposed_name("stamp"), "mine.jpg");
+        draw(&mut session)?;
+        assert_eq!(
+            session.save(fonts())?,
+            dir.join("mine.jpg"),
+            "Save keeps the JPEG"
+        );
+        let jpeg = std::fs::read(dir.join("mine.jpg"))?;
+        assert_eq!(jpeg.get(..2), Some(&[0xff, 0xd8][..]));
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_capture_saves_in_the_save_format_and_a_jpeg_opens_as_its_own_file() -> Result<()> {
+        let dir = scratch("session-save-format")?;
+        let mut session = session(
+            &dir,
+            Opened::capture(Document::new(counting())),
+            Stub::Ready,
+        )?;
+        session.outputs.encoding.format = crate::output::format::Format::Jpeg;
+        assert_eq!(session.proposed_name("S"), "pv_scatto_S.jpg");
+        let saved = session.save(fonts())?;
+        assert_eq!(saved.extension(), Some(std::ffi::OsStr::new("jpg")));
+        let opened = Opened::path(&saved)?;
+        assert_eq!(opened.image_file.as_deref(), Some(saved.as_path()));
+        assert_eq!(opened.document.base().size(), counting().size());
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
@@ -348,10 +405,43 @@ mod tests {
         assert_eq!(
             error,
             Some(format!(
-                "cannot open {}: this is not a PNG file",
+                "cannot open {}: this is not an image pv_scatto opens (PNG, JPEG, WebP, BMP, GIF, \
+                 TIFF): The image format could not be determined",
                 path.display()
             ))
         );
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn the_shared_file_is_the_saved_one_or_a_new_save() -> Result<()> {
+        let dir = scratch("session-shared")?;
+        let mut session = session(
+            &dir,
+            Opened::capture(Document::new(counting())),
+            Stub::Ready,
+        )?;
+        let first = session.shared_file(fonts())?;
+        assert_eq!(
+            first.parent(),
+            Some(dir.as_path()),
+            "a capture is saved first"
+        );
+        assert_eq!(
+            session.shared_file(fonts())?,
+            first,
+            "and then shared as it is"
+        );
+        assert_eq!(std::fs::read_dir(&dir)?.count(), 1);
+        draw(&mut session)?;
+        assert_eq!(session.shared_file(fonts())?, first);
+        assert!(!session.unsaved(), "a change is saved before sharing");
+        assert_eq!(
+            decode_png(&std::fs::read(&first)?)?,
+            session.rendered(fonts())?
+        );
+        assert_eq!(session.server(), session.outputs.server.as_path());
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

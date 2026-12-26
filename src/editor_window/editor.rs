@@ -6,6 +6,8 @@ use emath::{Pos2, vec2};
 use operator_ui_egui::components::toast::{Toasts, Tone};
 
 use super::command::Command;
+use super::file_question::{FileAsk, Job};
+use super::form::Form;
 use super::gesture::{Draft, Gesture, Press, Preview, Typing, press, previewed};
 use super::look::{Look, Looks};
 use super::session::Session;
@@ -36,8 +38,13 @@ pub struct Editor {
     pub frame: Option<Frame>,
     /// Screen pixels per point of the window.
     pub ppp: f32,
-    /// A Save as was asked for; the window opens the file dialog.
-    pub save_as_asked: bool,
+    /// A file was asked for (Save as, Save as PDF, a watermark); the window opens the file
+    /// chooser.
+    pub ask_file: Option<FileAsk>,
+    /// The dialog of an Image or Effects entry, while it is open.
+    pub form: Option<Form>,
+    /// Work started by the Share menu, for the window to run off its thread.
+    pub jobs: Vec<Job>,
 }
 
 impl Editor {
@@ -56,7 +63,9 @@ impl Editor {
             toasts: Toasts::default(),
             frame: None,
             ppp: 1.0,
-            save_as_asked: false,
+            ask_file: None,
+            form: None,
+            jobs: Vec::new(),
         }
     }
 
@@ -237,10 +246,12 @@ impl Editor {
             Command::Fit => self.view.zoom = Zoom::Fit,
             Command::ActualSize => self.actual_size(),
             Command::Save => self.save(),
-            Command::SaveAs => self.save_as_asked = true,
+            Command::SaveAs => self.ask_file = Some(FileAsk::SaveAs),
             Command::SaveProject => self.save_project(),
             Command::Copy => self.copy(),
             Command::Pin => self.pin(),
+            Command::Image(action) => self.image_action(action),
+            Command::Share(share) => self.share(share),
         }
     }
 
@@ -338,13 +349,13 @@ impl Editor {
         }
     }
 
-    fn tell(&mut self, text: String) {
+    pub fn tell(&mut self, text: String) {
         self.toasts.message(Tone::Success, text);
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use emath::pos2;
 
     use super::*;
@@ -354,9 +365,16 @@ mod tests {
     use crate::test_support::{Stub, scratch, stub_server};
 
     fn editor(dir: &str) -> Result<Editor> {
+        editor_with(dir, Stub::Ready)
+    }
+
+    /// An editor on a 200x100 light grey capture, saving into the scratch folder `dir`, with
+    /// the clipboard server `stub`.
+    pub(crate) fn editor_with(dir: &str, stub: Stub) -> Result<Editor> {
         let outputs = Outputs {
             folder: scratch(dir)?,
-            server: stub_server(Stub::Ready)?,
+            server: stub_server(stub)?,
+            encoding: crate::output::format::Encoding::default(),
         };
         let opened = Opened::capture(Document::new(plain(200, 100, [250, 250, 250])));
         Ok(Editor::new(Session::new(opened, outputs), Fonts::system()))
@@ -458,8 +476,8 @@ mod tests {
         assert!(chosen.is_file());
         assert!(!editor.session.would_lose());
         assert_eq!(editor.toasts.open().len(), 2, "each save says where");
-        editor.save_as(&dir.join("chosen.bmp"));
-        assert!(!dir.join("chosen.bmp").exists());
+        editor.save_as(&dir.join("chosen.xcf"));
+        assert!(!dir.join("chosen.xcf").exists());
         assert_eq!(editor.toasts.open().len(), 3, "the refusal is said too");
         std::fs::remove_dir_all(&dir)?;
         Ok(())
@@ -593,7 +611,7 @@ mod tests {
         editor.run(Command::Save);
         assert_eq!(editor.toasts.open().len(), 2);
         editor.run(Command::SaveAs);
-        assert!(editor.save_as_asked);
+        assert_eq!(editor.ask_file, Some(FileAsk::SaveAs));
         std::fs::remove_dir_all(crate::test_support::scratch_path("editor-save"))?;
         Ok(())
     }

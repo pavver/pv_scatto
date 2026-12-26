@@ -12,7 +12,11 @@ use serde::{Deserialize, Serialize};
 
 use super::document::{Document, Object};
 use crate::image::RgbImage;
-use crate::save::{PROJECT, decode_png, encode_png, encode_png_with, replace, save_now};
+use crate::output::format;
+use crate::save::{
+    PNG_SIGNATURE as SIGNATURE, PROJECT, decode_png, encode_png, encode_png_with, read_with,
+    replace, save_now,
+};
 
 /// The chunk holding the capture.
 const IMAGE_CHUNK: [u8; 4] = *b"pvIM";
@@ -20,8 +24,6 @@ const IMAGE_CHUNK: [u8; 4] = *b"pvIM";
 const OBJECTS_CHUNK: [u8; 4] = *b"pvOB";
 /// The version of the objects' JSON this build writes and reads.
 const VERSION: u32 = 1;
-/// The eight bytes every PNG file starts with.
-const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 
 /// What `pvOB` holds.
 #[derive(Serialize, Deserialize)]
@@ -66,7 +68,7 @@ fn is_project(file: &[u8]) -> Result<bool> {
     Ok(chunk(file, OBJECTS_CHUNK)?.is_some())
 }
 
-/// What a PNG file holds for the editor.
+/// What an image file holds for the editor.
 #[derive(Debug, PartialEq)]
 pub enum Contents {
     /// A plain image, opened with no objects.
@@ -75,8 +77,12 @@ pub enum Contents {
     Project(Document),
 }
 
-/// The document of any PNG file: a project with its objects, or a plain image with none.
+/// The document of any image file: a project with its objects, or a plain image of any format
+/// with none.
 pub fn read_any(file: &[u8]) -> Result<Contents> {
+    if !file.starts_with(&SIGNATURE) {
+        return Ok(Contents::Image(Document::new(format::decode(file)?)));
+    }
     if is_project(file)? {
         Ok(Contents::Project(decode(file)?))
     } else {
@@ -97,8 +103,7 @@ pub fn save(path: &Path, document: &Document, rendered: &RgbImage) -> Result<()>
 
 /// Reads the project file at `path`.
 pub fn open(path: &Path) -> Result<Document> {
-    let file = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    decode(&file).with_context(|| format!("cannot open {}", path.display()))
+    read_with(path, decode)
 }
 
 /// The data of the first chunk called `name` in the PNG `file`, if it has one.
@@ -343,8 +348,17 @@ mod tests {
         let project = encode(&document, &render(&document, fonts())?.image)?;
         assert!(is_project(&project)?);
         assert_eq!(read_any(&project)?, Contents::Project(document));
+        let bmp = crate::output::format::encode(
+            &counting(),
+            crate::output::format::Format::Bmp,
+            crate::output::format::Quality::DEFAULT,
+        )?;
+        assert_eq!(read_any(&bmp)?, Contents::Image(Document::new(counting())));
         let error = read_any(b"GIF89a").err().map(|e| e.to_string());
-        assert_eq!(error.as_deref(), Some("this is not a PNG file"));
+        assert_eq!(
+            error.as_deref(),
+            Some("this is not an image pv_scatto opens (PNG, JPEG, WebP, BMP, GIF, TIFF)")
+        );
         Ok(())
     }
 }

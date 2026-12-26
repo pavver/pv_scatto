@@ -21,7 +21,7 @@ KDE Plasma on Wayland is supported first; other desktops will follow behind a ca
 
 `pv_scatto` with no command (or `pv_scatto tray`) stays in the tray.
 Its menu lists every function: the capture modes, fixed sizes, repeat, recording the screen, the screen tools, a delay (none, 3, 5 or 10 seconds), Settings, opening an image in the editor, the screenshot folder and Quit; planned functions are greyed out.
-"Open an image in the editor..." asks for a PNG through the desktop's file chooser (the XDG portal).
+"Open an image in the editor..." asks for an image (PNG, JPEG, WebP, BMP, GIF or TIFF) through the desktop's file chooser (the XDG portal).
 A left click on the icon captures a region.
 Only one tray runs per session: launching it again prints `pv_scatto is already running in the tray` and exits.
 Each capture runs as its own `pv_scatto <mode>` process; a failed one shows a notification.
@@ -127,6 +127,7 @@ The fixed frame always waits for Enter or a double click.
 
 By default every capture then opens in the editor window (see [Editor](#editor)); nothing is saved until you save it there.
 With Settings > After capture: save and copy in the tray, or `after_capture = save` in the settings file (`after_capture = editor` is the default), the capture is instead saved to `~/Pictures/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.png` and copied to the clipboard as PNG, and the command prints the path.
+The file's format is Settings > Save as in the tray, or `save_format = png|jpeg|webp|bmp|gif|tiff` in the settings file (PNG by default), with `jpeg_quality = 1..100` (90 by default); WebP is written lossless.
 A copy can still be pasted after pv_scatto closes: a small `pv_scatto serve-clipboard` process keeps serving it until something else is copied.
 Errors are printed and the command exits with status 1; a failure inside the overlay shows a toast, and the overlay stays open so you can retry or cancel.
 If the file was saved but the clipboard failed, the message names the saved file, also when you cancel after it.
@@ -139,9 +140,17 @@ Findings so far are in [docs/prototype-findings.md](docs/prototype-findings.md);
 
 After a capture the editor window opens on it by itself.
 It runs as its own `pv_scatto edit -` process, which gets the capture on stdin: the capture process ends at once, a new capture never closes an open editor, and several editors can be open.
-`pv_scatto edit FILE` opens a PNG, or a project file (`.pvs.png`) with every object still editable.
+`pv_scatto edit FILE` opens a PNG, JPEG, WebP, BMP, GIF or TIFF image, or a project file (`.pvs.png`) with every object still editable.
 
-The toolbar holds, left to right: Copy, Save, Save as, Save project, Pin to the screen; Undo, Redo; the tools; zoom out, fit, 100 %, zoom in and the zoom.
+The toolbar holds, left to right: Copy, Save, Save as, Save project, Pin to the screen; Undo, Redo; the Image, Effects and Share menus; the tools; zoom out, fit, 100 %, zoom in and the zoom.
+
+* Image: Resize (percent, or width and height with the aspect kept), Canvas size (margins on each side in a colour), Rotate right, left or 180°, Flip horizontally or vertically.
+* Effects: Border (width, colour, drop shadow), Drop shadow, Rounded corners, Torn edge, Grayscale, Negative, Brightness and contrast, Sharpen, Watermark text, Watermark image (a file laid over the bottom-right corner), Caption (a dark bar above or below with the text), Date and time stamp.
+* Share: Print (the desktop's print dialog through the XDG Print portal), Save as PDF (one A4 page), Email (a new message in the mail client with the image attached, through `xdg-email`), Open with (the portal's dialog of programs), Copy the file path, Copy the text in the image (OCR with `tesseract`, in English and Ukrainian when their data is installed).
+
+Image operations and effects work on the finished image: the objects are drawn into it, and each is one undo step.
+Watermark text, the caption text and the date stamp are text objects, so they stay editable; they use the Text tool's font.
+Email, Open with and Copy the file path need the image in a file: a capture or a changed image is saved first, as Save does.
 The panel on the right shows the style of the current tool, of the selected object or of the text being typed; changing it restyles the selection as one undo step.
 The status line shows the image size, the pointer position in image pixels, and a font that was missing and replaced.
 
@@ -161,11 +170,11 @@ The status line shows the image size, the pointer position in image pixels, and 
 
 Other keys: Ctrl+Z undo, Ctrl+Shift+Z or Ctrl+Y redo, Delete or Backspace removes the selection, Ctrl+D duplicates it, arrows move it by 1 px (Shift: 10 px), Esc ends a drag, then deselects, then picks Select.
 Ctrl+wheel zooms about the pointer, the wheel scrolls, a middle drag pans; Ctrl+0 fits, Ctrl+1 is 100 %, Ctrl++ and Ctrl+- zoom.
-Ctrl+C copies the image with every object drawn in, Ctrl+S saves it, Ctrl+Shift+S saves it as (the desktop's file chooser), Ctrl+Alt+S saves the project.
-Save writes back over the PNG that was opened or last saved, over the project that was opened or last saved when no PNG was, else a new file in `~/Pictures/pv_scatto/`; the window stays open and a toast names the file.
+Ctrl+C copies the image with every object drawn in, Ctrl+S saves it, Ctrl+Shift+S saves it as (the desktop's file chooser; the extension picks PNG, JPEG, WebP, BMP, GIF or TIFF, and a name without one gets the save format's), Ctrl+Alt+S saves the project.
+Save writes back over the image that was opened or last saved, in its own format, over the project that was opened or last saved when no image file was, else a new file in the save format in `~/Pictures/pv_scatto/`; the window stays open and a toast names the file.
 Closing with unsaved changes, or a capture not yet saved or copied, asks first.
 
-The editor core is the library module `src/editor/`: objects over a capture, edits with undo, anti-aliased rendering at the image's resolution, PNG and project output.
+The editor core is the library module `src/editor/`: objects over a capture, edits with undo, anti-aliased rendering at the image's resolution, picture operations and effects, image file and project output; `src/output/` holds the formats, PDF, printing, mail, Open with and OCR.
 Text alignment, outline and shadow, bring to front and send back exist in the core but have no control in the window yet.
 
 ## Screen tools
@@ -189,7 +198,7 @@ A new capture or tool replaces one that runs.
   It is frozen, not live: on Wayland an app learns where the pointer is only over its own windows, and its own window would be in every capture it took.
 * Pin: a borderless window with the image; drag it to move it, the wheel zooms, 1 to 9 make it 10 to 90 % opaque and 0 opaque again, Esc or a double click closes it, and a right click offers Copy, Save (a new file in `~/Pictures/pv_scatto/`), Edit and Close.
   KDE Plasma on Wayland does not keep it above other windows: an app cannot ask that there, only a KWin window rule the user sets can (the window's title is `pv_scatto pin`).
-* History: the newest 100 PNG files of `~/Pictures/pv_scatto/` with thumbnails, newest first; each opens in the editor, goes on the clipboard, or moves to the trash (where the file manager can restore it).
+* History: the newest 100 image files of `~/Pictures/pv_scatto/` with thumbnails, newest first; each opens in the editor, goes on the clipboard, or moves to the trash (where the file manager can restore it).
 
 ## Screen recording
 

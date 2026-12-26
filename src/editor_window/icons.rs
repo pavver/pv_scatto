@@ -52,6 +52,20 @@ const BLUR: &str = svg!(
 const PIXELATE: &str =
     svg!("<path d=\"M4 4h5v5H4z M14 4h5v5h-5z M9 9h5v5H9z M4 14h5v5H4z M14 14h5v5h-5z\"/>");
 const CROP: &str = svg!(stroke!("M7 2v15h15"), stroke!("M2 7h15v15"));
+const IMAGE: &str = svg!(
+    stroke!("M3 5h18v14H3z"),
+    "<path d=\"M5 17 L10 11 L13 14.5 L15.5 12 L19 17 Z\"/><circle cx=\"16\" cy=\"8.5\" r=\"1.6\"/>"
+);
+const EFFECTS: &str = svg!(
+    stroke!("M4 20 L15 9"),
+    "<path d=\"M17 2 L18.2 5.8 L22 7 L18.2 8.2 L17 12 L15.8 8.2 L12 7 L15.8 5.8 Z\"/>",
+    "<path d=\"M7 3 L7.7 5.3 L10 6 L7.7 6.7 L7 9 L6.3 6.7 L4 6 L6.3 5.3 Z\"/>"
+);
+const SHARE: &str = svg!(
+    stroke!("M12 15V3"),
+    stroke!("M7 8 L12 3 L17 8"),
+    stroke!("M5 12v8h14v-8")
+);
 const UNDO: &str = svg!(
     stroke!("M8 5 L3 10 L8 15"),
     stroke!("M3 10h11a6 6 0 0 1 0 12h-3")
@@ -111,6 +125,9 @@ pub struct Icons {
     pub project: Icon,
     pub save_as: Icon,
     pub pin: Icon,
+    pub image: Icon,
+    pub effects: Icon,
+    pub share: Icon,
 }
 
 impl Icons {
@@ -138,6 +155,9 @@ impl Icons {
             project: icon("pv-project", PROJECT)?,
             save_as: icon("pv-save-as", SAVE_AS)?,
             pin: icon("pv-pin", PIN)?,
+            image: icon("pv-image", IMAGE)?,
+            effects: icon("pv-effects", EFFECTS)?,
+            share: icon("pv-share", SHARE)?,
         })
     }
 

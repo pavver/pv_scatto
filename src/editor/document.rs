@@ -49,6 +49,10 @@ pub enum Edit {
     Duplicate(ObjectId, Vec2),
     /// Keeps only these pixels of the image; the objects keep their place on the picture.
     Crop(PixelRect),
+    /// Replaces the picture with a new one, made from the rendered document by an image
+    /// operation or effect, so the objects are drawn into it and gone; then puts these new
+    /// objects on top.
+    Picture(RgbImage, Vec<Annotation>),
 }
 
 /// The image and its objects. Cloning is cheap: the image is shared.
@@ -133,6 +137,12 @@ impl Document {
         if let Edit::Add(annotation) | Edit::Replace(_, annotation) = &edit {
             ensure!(annotation.is_valid(), "the object has an invalid shape");
         }
+        if let Edit::Picture(_, added) = &edit {
+            ensure!(
+                added.iter().all(Annotation::is_valid),
+                "the object has an invalid shape"
+            );
+        }
         match edit {
             Edit::Add(annotation) => return Ok(Some(self.push(annotation))),
             Edit::Duplicate(id, offset) => {
@@ -149,6 +159,13 @@ impl Document {
             }
             Edit::Restack(id, stack) => self.restack(id, stack)?,
             Edit::Crop(rect) => self.crop(rect)?,
+            Edit::Picture(picture, added) => {
+                self.base = Arc::new(picture);
+                self.objects.clear();
+                for annotation in added {
+                    self.push(annotation);
+                }
+            }
         }
         Ok(None)
     }
@@ -343,6 +360,34 @@ mod tests {
         let mut document = three()?;
         let before = document.clone();
         assert!(document.apply(Edit::Crop(rect((2, 1), (4, 2)))).is_err());
+        assert_eq!(document, before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_picture_replaces_the_image_and_the_objects_and_keeps_names_fresh() -> Result<()> {
+        let mut document = three()?;
+        let picture = crate::editor::fixtures::plain(5, 4, [1, 2, 3]);
+        let caption = opaque(line(pos2(0.0, 0.0), pos2(1.0, 1.0)));
+        let made = document.apply(Edit::Picture(picture.clone(), vec![caption.clone()]))?;
+        assert_eq!(made, None);
+        assert_eq!(document.base(), &picture);
+        assert_eq!(
+            ids(&document),
+            [4],
+            "the old objects are drawn into the picture"
+        );
+        assert_eq!(
+            document.object(ObjectId(4)).map(|o| &o.annotation),
+            Some(&caption)
+        );
+        let before = document.clone();
+        let bad = opaque(line(pos2(f32::NAN, 0.0), pos2(1.0, 1.0)));
+        let error = document.apply(Edit::Picture(picture, vec![bad])).err();
+        assert_eq!(
+            error.map(|e| e.to_string()).as_deref(),
+            Some("the object has an invalid shape")
+        );
         assert_eq!(document, before);
         Ok(())
     }

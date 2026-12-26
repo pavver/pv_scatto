@@ -17,6 +17,7 @@ pub mod kwin;
 pub mod launcher;
 pub mod mode;
 pub mod notify;
+pub mod output;
 pub mod overlay;
 pub mod pixel;
 pub mod portal;

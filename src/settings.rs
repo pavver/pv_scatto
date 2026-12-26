@@ -12,7 +12,10 @@
 //!   [`MIN_SCROLL_HEIGHT`] to [`MAX_SCROLL_HEIGHT`], so an endless feed does not run away;
 //! * `record_fps`: the frame rate of a screen recording, from 1 to [`MAX_RECORD_FPS`];
 //! * `record_codec`: `av1` for the smallest videos, `h264` for videos that play everywhere;
-//! * `record_highlight`: `on` draws a halo around the pointer and rings at clicks in a recording.
+//! * `record_highlight`: `on` draws a halo around the pointer and rings at clicks in a recording;
+//! * `save_format`: the format of images saved with no name chosen: `png`, `jpeg`, `webp`,
+//!   `bmp`, `gif` or `tiff`;
+//! * `jpeg_quality`: how good a saved JPEG looks, from 1 to 100 (default 90).
 //!
 //! A missing file or key means the default: the first word of each, [`SCROLL_HEIGHT`] rows and
 //! [`RECORD_FPS`] frames a second.
@@ -22,6 +25,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::export::AfterCapture;
+use crate::output::format::{Encoding, Format, Quality};
 use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
 use crate::record::encoder::Codec;
@@ -55,6 +59,8 @@ pub struct Settings {
     pub record_codec: Codec,
     /// Whether a recording shows a halo around the pointer and rings at clicks.
     pub record_highlight: bool,
+    /// The format of saved images and the JPEG quality.
+    pub encoding: Encoding,
 }
 
 impl Default for Settings {
@@ -67,6 +73,7 @@ impl Default for Settings {
             record_fps: RECORD_FPS,
             record_codec: Codec::default(),
             record_highlight: true,
+            encoding: Encoding::default(),
         }
     }
 }
@@ -117,14 +124,16 @@ impl Settings {
         format!(
             "# pv_scatto settings\nregion = {}\nguides = {}\nafter_capture = {}\n\
              scroll_max_height = {}\nrecord_fps = {}\nrecord_codec = {}\n\
-             record_highlight = {}\n",
+             record_highlight = {}\nsave_format = {}\njpeg_quality = {}\n",
             region_word(self.region),
             guides_word(self.guides),
             after_word(self.after_capture),
             self.scroll_max_height,
             self.record_fps,
             codec_word(self.record_codec),
-            switch_word(self.record_highlight)
+            switch_word(self.record_highlight),
+            self.encoding.format.word(),
+            self.encoding.jpeg_quality.get()
         )
     }
 
@@ -147,6 +156,8 @@ impl Settings {
                 ("record_fps", value) => settings.record_fps = fps(value)?,
                 ("record_codec", value) => settings.record_codec = codec(value)?,
                 ("record_highlight", value) => settings.record_highlight = highlight(value)?,
+                ("save_format", value) => settings.encoding.format = format(value)?,
+                ("jpeg_quality", value) => settings.encoding.jpeg_quality = quality(value)?,
                 (key, _) => bail!("unknown setting `{key}` on line {}", number + 1),
             }
         }
@@ -220,6 +231,21 @@ fn highlight(word: &str) -> Result<bool> {
         .ok_or_else(|| anyhow!("`record_highlight` is `on` or `off`, not `{word}`"))
 }
 
+/// The save format `word` stands for.
+fn format(word: &str) -> Result<Format> {
+    Format::of_word(word).ok_or_else(|| {
+        anyhow!("`save_format` is `png`, `jpeg`, `webp`, `bmp`, `gif` or `tiff`, not `{word}`")
+    })
+}
+
+/// The JPEG quality `word` stands for.
+fn quality(word: &str) -> Result<Quality> {
+    word.parse()
+        .ok()
+        .and_then(Quality::new)
+        .ok_or_else(|| anyhow!("`jpeg_quality` is a number from 1 to 100, not `{word}`"))
+}
+
 /// The settings file in the XDG config folder.
 pub fn settings_file() -> Result<PathBuf> {
     let dir = dirs::config_dir().context("cannot find the XDG config folder")?;
@@ -262,6 +288,7 @@ mod tests {
         assert_eq!(Settings::default().record_fps, 30);
         assert_eq!(Settings::default().record_codec, Codec::Av1);
         assert!(Settings::default().record_highlight);
+        assert_eq!(Settings::default().encoding, Encoding::default());
         assert_eq!(Settings::parse("").ok(), Some(Settings::default()));
     }
 
@@ -285,14 +312,21 @@ mod tests {
             record_highlight: false,
             ..Settings::default()
         };
-        for settings in [Settings::default(), adjust(), hue, save, short, video] {
+        let jpeg = Settings {
+            encoding: Encoding {
+                format: Format::Jpeg,
+                jpeg_quality: Quality::new(75).ok_or_else(|| anyhow!("bad quality"))?,
+            },
+            ..Settings::default()
+        };
+        for settings in [Settings::default(), adjust(), hue, save, short, video, jpeg] {
             assert_eq!(Settings::parse(&settings.to_text())?, settings);
         }
         assert_eq!(
             hue.to_text(),
             "# pv_scatto settings\nregion = adjust\nguides = hue\nafter_capture = editor\n\
              scroll_max_height = 30000\nrecord_fps = 30\nrecord_codec = av1\n\
-             record_highlight = on\n"
+             record_highlight = on\nsave_format = png\njpeg_quality = 90\n"
         );
         Ok(())
     }
@@ -355,6 +389,21 @@ mod tests {
             error("record_highlight = yes"),
             Some("`record_highlight` is `on` or `off`, not `yes`".to_owned())
         );
+        assert_eq!(
+            error("save_format = jpg"),
+            Some(
+                "`save_format` is `png`, `jpeg`, `webp`, `bmp`, `gif` or `tiff`, not `jpg`"
+                    .to_owned()
+            )
+        );
+        for word in ["0", "101", "best"] {
+            assert_eq!(
+                error(&format!("jpeg_quality = {word}")),
+                Some(format!(
+                    "`jpeg_quality` is a number from 1 to 100, not `{word}`"
+                ))
+            );
+        }
         assert_eq!(
             error("# a\nzoom = 2"),
             Some("unknown setting `zoom` on line 2".to_owned())

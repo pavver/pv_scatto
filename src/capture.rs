@@ -93,7 +93,10 @@ pub fn run(mode: Mode, delay: u32, export: Export, files: &Files) -> Result<Outc
     let settings = settings::load(&files.settings)?;
     let job = job_for(mode, settings, files)?;
     notify::countdown(delay)?;
-    let outcome = take(job, export.after(settings.after_capture))?;
+    let export = export
+        .after(settings.after_capture)
+        .encoding(settings.encoding);
+    let outcome = take(job, export)?;
     if let Outcome::Taken { area, delivered } = &outcome
         && let Some(last) = remembered(job, *area)
     {

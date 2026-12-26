@@ -13,6 +13,8 @@ use crate::image::RgbImage;
 
 /// The folder inside the user's Pictures folder that captures go to.
 const FOLDER: &str = "pv_scatto";
+/// The eight bytes every PNG file starts with.
+pub const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
 /// How many numbered names to try when the plain one is taken.
 const MAX_ATTEMPTS: u32 = 1000;
 
@@ -42,12 +44,6 @@ pub fn encode_png_with(image: &RgbImage, chunks: &[([u8; 4], &[u8])]) -> Result<
     Ok(png)
 }
 
-/// Reads the PNG file at `path` as [`decode_png`] decodes it.
-pub fn read_png(path: &Path) -> Result<RgbImage> {
-    let png = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    decode_png(&png).with_context(|| format!("cannot open {}", path.display()))
-}
-
 /// Decodes any PNG into an opaque RGB image: grey becomes RGB, deeper samples become 8-bit, a
 /// palette is looked up, and see-through pixels are laid over white.
 pub fn decode_png(png: &[u8]) -> Result<RgbImage> {
@@ -73,7 +69,7 @@ pub fn decode_png(png: &[u8]) -> Result<RgbImage> {
 }
 
 /// The RGB of one pixel of 1 to 4 samples (grey, grey and alpha, RGB, RGBA), laid over white.
-fn opaque(pixel: &[u8]) -> [u8; 3] {
+pub(crate) fn opaque(pixel: &[u8]) -> [u8; 3] {
     let (colour, alpha) = match *pixel {
         [grey] => ([grey; 3], 255),
         [grey, alpha] => ([grey; 3], alpha),
@@ -118,8 +114,6 @@ pub fn stamp(time: NaiveDateTime) -> String {
     time.format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 
-/// The extension of a saved image.
-pub const PNG: &str = "png";
 /// The extension of a project file: still a PNG, so any viewer shows it.
 pub const PROJECT: &str = "pvs.png";
 
@@ -157,6 +151,12 @@ pub fn save_new(dir: &Path, stamp: &str, extension: &str, png: &[u8]) -> Result<
 pub fn claim(dir: &Path, stamp: &str, extension: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     create_free(dir, stamp, extension).map(|(path, _)| path)
+}
+
+/// Reads the file at `path` and decodes it with `decode`; an error names the file.
+pub fn read_with<T>(path: &Path, decode: impl FnOnce(&[u8]) -> Result<T>) -> Result<T> {
+    let file = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    decode(&file).with_context(|| format!("cannot open {}", path.display()))
 }
 
 /// Writes `contents` to `file` whole, creating its folder: a crash leaves the old file or the
@@ -215,24 +215,10 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
-    use crate::test_support::scratch;
 
-    #[test]
-    fn a_png_file_reads_back_and_a_missing_or_damaged_one_is_named() -> Result<()> {
-        let dir = scratch("read-png")?;
-        fs::create_dir_all(&dir)?;
-        let shot = dir.join("shot.png");
-        fs::write(&shot, encode_png(&crate::test_support::counting())?)?;
-        assert_eq!(read_png(&shot)?, crate::test_support::counting());
-        let missing = dir.join("missing.png");
-        let error = read_png(&missing).err().map(|e| e.to_string());
-        assert_eq!(error, Some(format!("cannot read {}", missing.display())));
-        fs::write(&shot, b"text")?;
-        let error = read_png(&shot).err().map(|e| e.to_string());
-        assert_eq!(error, Some(format!("cannot open {}", shot.display())));
-        fs::remove_dir_all(&dir)?;
-        Ok(())
-    }
+    /// The extension the tests save with.
+    const PNG: &str = "png";
+    use crate::test_support::scratch;
 
     #[test]
     fn a_file_is_read_when_present_and_a_folder_is_an_error() -> Result<()> {

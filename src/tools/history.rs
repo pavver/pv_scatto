@@ -1,4 +1,4 @@
-//! The capture history: a window listing the newest PNG images in the screenshot folder with
+//! The capture history: a window listing the newest images in the screenshot folder with
 //! thumbnails, each of which opens in the editor, goes on the clipboard or moves to the trash;
 //! the folder itself opens in the file manager.
 
@@ -23,8 +23,9 @@ use crate::clipboard;
 use crate::detached;
 use crate::export::EDIT_STDIN;
 use crate::install::APP_ID;
+use crate::output::format::{self, Format};
 use crate::overlay::frozen::{WHOLE, color_image};
-use crate::save::read_png;
+use crate::save::encode_png;
 use crate::trash;
 use crate::window::{self, Shade};
 
@@ -42,7 +43,7 @@ pub struct Entry {
     pub modified: SystemTime,
 }
 
-/// The newest PNG files in `folder`, newest first, at most [`LIMIT`]; none when the folder is
+/// The newest image files in `folder`, newest first, at most [`LIMIT`]; none when the folder is
 /// not there yet.
 pub fn recent(folder: &Path) -> Result<Vec<Entry>> {
     let listing = match std::fs::read_dir(folder) {
@@ -55,7 +56,7 @@ pub fn recent(folder: &Path) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for item in listing {
         let item = item.with_context(|| format!("cannot list {}", folder.display()))?;
-        entries.extend(png_entry(&item)?);
+        entries.extend(image_entry(&item)?);
     }
     entries.sort_by(|a, b| {
         b.modified
@@ -66,13 +67,10 @@ pub fn recent(folder: &Path) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// The entry of a listed `item` when it is a PNG file.
-fn png_entry(item: &std::fs::DirEntry) -> Result<Option<Entry>> {
+/// The entry of a listed `item` when it is an image file of a format pv_scatto opens.
+fn image_entry(item: &std::fs::DirEntry) -> Result<Option<Entry>> {
     let path = item.path();
-    let png = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
-    if !png {
+    if Format::of_path(&path).is_err() {
         return Ok(None);
     }
     let metadata = match item.metadata() {
@@ -90,9 +88,9 @@ fn png_entry(item: &std::fs::DirEntry) -> Result<Option<Entry>> {
     Ok(Some(Entry { path, modified }))
 }
 
-/// The thumbnail of the PNG at `path`, `side` pixels on its longer side at most.
+/// The thumbnail of the image at `path`, `side` pixels on its longer side at most.
 fn load_thumbnail(path: &Path, side: u32) -> Result<ColorImage> {
-    Ok(color_image(&read_png(path)?.shrunk(side)?))
+    Ok(color_image(&format::read(path)?.shrunk(side)?))
 }
 
 /// The line under a file name: when it was taken.
@@ -203,8 +201,8 @@ impl History {
                 detached::launch(&self.exe, &[edit, &path], "the editor");
                 return;
             }
-            Action::Copy => std::fs::read(&path)
-                .with_context(|| format!("cannot read {}", path.display()))
+            Action::Copy => format::read(&path)
+                .and_then(|image| encode_png(&image))
                 .and_then(|png| clipboard::hand_off(&self.exe, &png))
                 .map(|()| "Copied to the clipboard".to_owned()),
             Action::Trash => {
@@ -365,14 +363,15 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_pngs_come_first_and_other_files_stay_out() -> Result<()> {
+    fn the_newest_images_come_first_and_other_files_stay_out() -> Result<()> {
         let dir = scratch("history-recent")?;
         std::fs::create_dir_all(dir.join("folder.png"))?;
         let old = write(&dir, "old.png", 50)?;
         let new = write(&dir, "new.PNG", 10)?;
+        let middle = write(&dir, "middle.jpg", 30)?;
         write(&dir, "notes.txt", 0)?;
         let paths: Vec<_> = recent(&dir)?.into_iter().map(|e| e.path).collect();
-        assert_eq!(paths, [new, old.clone()]);
+        assert_eq!(paths, [new, middle, old.clone()]);
         assert_eq!(recent(&dir.join("missing"))?, []);
         let error = recent(&old).err().map(|e| e.to_string());
         assert_eq!(error, Some(format!("cannot list {}", old.display())));

@@ -22,6 +22,7 @@ use crate::icon::{self, TRAY_ICON};
 use crate::install::APP_ID;
 use crate::launcher::{Launchers, show_failure};
 use crate::mode::{FIXED_SIZE, Mode, Record, Scroll, Task, Tool, Whole};
+use crate::output::format::{Format, Quality};
 use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
 use crate::record::encoder::Codec;
@@ -198,6 +199,34 @@ impl Tray {
     }
 }
 
+/// The save formats the Settings menu offers, with their labels.
+const FORMAT_CHOICES: [(Format, &str); 6] = [
+    (Format::Png, "Save as PNG"),
+    (Format::Jpeg, "Save as JPEG"),
+    (Format::WebP, "Save as WebP"),
+    (Format::Bmp, "Save as BMP"),
+    (Format::Gif, "Save as GIF"),
+    (Format::Tiff, "Save as TIFF"),
+];
+
+/// The JPEG qualities the Settings menu offers, with their labels; the settings file takes any
+/// from 1 to 100.
+const QUALITY_CHOICES: [(Quality, &str); 5] = [
+    (quality(70), "JPEG quality 70"),
+    (quality(80), "JPEG quality 80"),
+    (quality(90), "JPEG quality 90"),
+    (quality(95), "JPEG quality 95"),
+    (quality(100), "JPEG quality 100"),
+];
+
+/// The JPEG quality `value`, checked when the program is compiled.
+const fn quality(value: u8) -> Quality {
+    match Quality::new(value) {
+        Some(quality) => quality,
+        None => panic!("a JPEG quality is 1 to 100"),
+    }
+}
+
 /// The region choices the Settings menu offers, with their labels.
 const REGION_CHOICES: [(OnRelease, &str); 2] = [
     (OnRelease::Capture, "Region: capture on release"),
@@ -288,6 +317,19 @@ impl Tray {
                 Self::choice(&AFTER_CHOICES, now.map(|s| s.after_capture), |s, after| {
                     s.after_capture = after;
                 }),
+                MenuItem::Separator,
+                Self::choice(
+                    &FORMAT_CHOICES,
+                    now.map(|s| s.encoding.format),
+                    |s, format| {
+                        s.encoding.format = format;
+                    },
+                ),
+                Self::choice(
+                    &QUALITY_CHOICES,
+                    now.map(|s| s.encoding.jpeg_quality),
+                    |s, quality| s.encoding.jpeg_quality = quality,
+                ),
                 MenuItem::Separator,
                 Self::choice(&REGION_CHOICES, now.map(|s| s.region), |s, region| {
                     s.region = region;
@@ -581,6 +623,8 @@ mod tests {
 
     /// The Settings submenu with the default settings.
     const SETTINGS_DEFAULT: &str = "After capture: open the editor*, After capture: save and copy \
+        | - | Save as PNG*, Save as JPEG, Save as WebP, Save as BMP, Save as GIF, Save as TIFF \
+        | JPEG quality 70, JPEG quality 80, JPEG quality 90*, JPEG quality 95, JPEG quality 100 \
         | - | Region: capture on release*, Region: adjust before capture | - \
         | Guide lines: lightness*, Guide lines: hue | - \
         | Recording: 10 frames a second, Recording: 15 frames a second, \
@@ -731,9 +775,19 @@ mod tests {
         let dir = scratch("tray-settings")?;
         std::fs::create_dir_all(&dir)?;
         let mut tray = tray(&recording_launcher(&dir)?, &dir);
-        let [after, region, guides, fps, codec, highlight] =
-            <[_; 6]>::try_from(settings_groups(&tray)?)
-                .map_err(|_| anyhow!("the settings menu holds not six radio groups"))?;
+        let [
+            after,
+            format,
+            quality,
+            region,
+            guides,
+            fps,
+            codec,
+            highlight,
+        ] = <[_; 8]>::try_from(settings_groups(&tray)?)
+            .map_err(|_| anyhow!("the settings menu holds not eight radio groups"))?;
+        (format.select)(&mut tray, 1, None);
+        (quality.select)(&mut tray, 0, None);
         (after.select)(&mut tray, 1, None);
         (region.select)(&mut tray, 1, None);
         (guides.select)(&mut tray, 1, None);
@@ -746,10 +800,15 @@ mod tests {
         assert_eq!(saved.record_fps, 15);
         assert_eq!(saved.record_codec, Codec::H264);
         assert!(!saved.record_highlight);
+        assert_eq!(saved.encoding.format, crate::output::format::Format::Jpeg);
+        assert_eq!(saved.encoding.jpeg_quality.get(), 70);
         assert_eq!(
             describe(&[tray.settings_menu()]),
             [
                 "Settings > After capture: open the editor, After capture: save and copy* | - \
+              | Save as PNG, Save as JPEG*, Save as WebP, Save as BMP, Save as GIF, Save as TIFF \
+              | JPEG quality 70*, JPEG quality 80, JPEG quality 90, JPEG quality 95, \
+              JPEG quality 100 | - \
               | Region: capture on release, Region: adjust before capture* | - \
               | Guide lines: lightness, Guide lines: hue* | - \
               | Recording: 10 frames a second, Recording: 15 frames a second*, \

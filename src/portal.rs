@@ -1,5 +1,5 @@
 //! Calls to the XDG desktop portal: waiting for the answer of a portal request, and the file
-//! chooser that asks the user for a PNG to open or a place to save one.
+//! chooser that asks the user for an image to open or a place to save one.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -37,9 +37,31 @@ fn response(
     }
 }
 
+/// The results of a portal request that answered `code`; none when the user cancelled it.
+pub fn finished(
+    code: u32,
+    results: HashMap<String, OwnedVariant>,
+) -> Result<Option<HashMap<String, OwnedVariant>>> {
+    if code == CANCELLED {
+        return Ok(None);
+    }
+    response(code, results).map(Some)
+}
+
+/// A `handle_token` for a portal request about `what` that no other request of this process
+/// uses.
+pub fn token(what: &str) -> String {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    format!(
+        "pv_scatto_{what}_{}_{}",
+        std::process::id(),
+        CALLS.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 /// Waits for the answer code and results of the portal request `call` makes with `token` in its
 /// options; `call` is not sent before the answer is listened for.
-async fn answer(
+pub async fn answer(
     connection: &Connection,
     token: &str,
     call: impl Future<Output = zbus::Result<Message>>,
@@ -79,26 +101,33 @@ pub async fn next<S: Stream<Item = Message> + Unpin>(stream: &mut S) -> Option<M
 /// What the file chooser asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choose<'a> {
-    /// An existing PNG to open.
+    /// An existing image to open.
     Open,
-    /// Where to save a PNG, proposing this file name.
+    /// Where to save an image, proposing this file name.
     Save(&'a str),
 }
 
-/// Asks the user through the portal's file chooser, titled `title`, for a PNG file; none when
-/// the user cancels.
-pub fn choose_png(choose: Choose<'_>, title: &str) -> Result<Option<PathBuf>> {
-    static CALLS: AtomicU32 = AtomicU32::new(0);
-    let token = format!(
-        "pv_scatto_file_{}_{}",
-        std::process::id(),
-        CALLS.fetch_add(1, Ordering::Relaxed)
-    );
+/// Asks the user through the portal's file chooser, titled `title`, for an image file of a
+/// format pv_scatto opens; none when the user cancels.
+pub fn choose_image(choose: Choose<'_>, title: &str) -> Result<Option<PathBuf>> {
+    choose_file(choose, title, "Images", &crate::output::format::globs())
+}
+
+/// Asks the user through the portal's file chooser, titled `title`, for a file matching one of
+/// `globs`, a filter named `kind`; none when the user cancels.
+pub fn choose_file(
+    choose: Choose<'_>,
+    title: &str,
+    kind: &str,
+    globs: &[String],
+) -> Result<Option<PathBuf>> {
+    let token = token("file");
     zbus::block_on(async {
         let connection = Connection::session()
             .await
             .context("cannot connect to the D-Bus session bus")?;
-        let filters = vec![("PNG images", vec![(0u32, "*.png")])];
+        let patterns: Vec<(u32, &str)> = globs.iter().map(|glob| (0, glob.as_str())).collect();
+        let filters = vec![(kind, patterns)];
         let mut options = HashMap::from([
             ("handle_token", Variant::from(token.as_str())),
             ("modal", Variant::from(true)),
@@ -117,10 +146,7 @@ pub fn choose_png(choose: Choose<'_>, title: &str) -> Result<Option<PathBuf>> {
         let (code, results) = answer(&connection, &token, call)
             .await
             .context("the file chooser failed")?;
-        if code == CANCELLED {
-            return Ok(None);
-        }
-        chosen(response(code, results)?).map(Some)
+        finished(code, results)?.map(chosen).transpose()
     })
 }
 
@@ -170,11 +196,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_token_is_new_and_names_its_request() {
+        let first = token("print");
+        let second = token("print");
+        let prefix = format!("pv_scatto_print_{}_", std::process::id());
+        assert!(
+            first.starts_with(&prefix) && second.starts_with(&prefix),
+            "{first}"
+        );
+        assert_ne!(first, second);
+    }
+
+    #[test]
     fn a_request_path_is_built_from_the_sender_and_token() {
         assert_eq!(
             request_path(":1.42", "pv_scatto_bind"),
             "/org/freedesktop/portal/desktop/request/1_42/pv_scatto_bind"
         );
+    }
+
+    #[test]
+    fn a_cancel_is_no_failure_and_another_code_is() -> Result<()> {
+        assert_eq!(finished(CANCELLED, HashMap::new())?, None);
+        assert_eq!(finished(0, HashMap::new())?, Some(HashMap::new()));
+        assert!(finished(2, HashMap::new()).is_err());
+        Ok(())
     }
 
     #[test]

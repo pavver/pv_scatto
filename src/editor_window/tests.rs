@@ -10,7 +10,7 @@ use egui_kittest::kittest::Queryable;
 
 use super::App;
 use super::editor::Editor;
-use super::file_question::FileQuestion;
+use super::file_question::{FileAsk, FileQuestion};
 use super::icons::Icons;
 use super::session::{Opened, Outputs, Session};
 use super::tool::Tool;
@@ -26,6 +26,7 @@ fn window(dir: &str) -> Result<Harness<'static, App>> {
     let outputs = Outputs {
         folder: scratch(dir)?,
         server: stub_server(Stub::Ready)?,
+        encoding: crate::output::format::Encoding::default(),
     };
     let opened = Opened::capture(Document::new(plain(200, 100, [128, 128, 128])));
     let editor = Editor::new(Session::new(opened, outputs), Fonts::system());
@@ -229,10 +230,13 @@ fn save_as_writes_where_the_file_chooser_answers_as_a_png() -> Result<()> {
     let chosen = dir.join("picked");
     let ctx = harness.ctx.clone();
     let answer = chosen.clone();
-    harness.state_mut().saving_as = Some(FileQuestion::ask(&ctx, move || Ok(Some(answer))));
+    harness.state_mut().file = Some((
+        FileAsk::SaveAs,
+        FileQuestion::ask(&ctx, move || Ok(Some(answer))),
+    ));
     for _ in 0..100 {
         harness.step();
-        if harness.state().saving_as.is_none() {
+        if harness.state().file.is_none() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -240,9 +244,10 @@ fn save_as_writes_where_the_file_chooser_answers_as_a_png() -> Result<()> {
     let saved = chosen.with_extension("png");
     assert!(saved.is_file(), "{} is saved", saved.display());
     assert!(!harness.state().editor.session.would_lose());
-    harness.state_mut().saving_as = Some(FileQuestion::ask(&ctx, || {
-        Err(anyhow::anyhow!("no portal"))
-    }));
+    harness.state_mut().file = Some((
+        FileAsk::SaveAs,
+        FileQuestion::ask(&ctx, || Err(anyhow::anyhow!("no portal"))),
+    ));
     harness.run_steps(1);
     std::thread::sleep(std::time::Duration::from_millis(50));
     harness.run_steps(4);
@@ -350,5 +355,65 @@ fn a_typed_hex_colour_is_taken_once_entered() -> Result<()> {
     harness.run_steps(2);
     let entered = harness.state().editor.looks.get(Tool::Text).color;
     assert_eq!(entered, Color::rgb(0, 255, 0));
+    Ok(())
+}
+
+#[test]
+fn the_image_menu_rotates_and_a_dialog_applies_its_numbers() -> Result<()> {
+    let mut harness = window("window-image-menu")?;
+    harness.get_by_label("Image").click();
+    harness.run_steps(4);
+    harness.get_by_label("Rotate right").click();
+    harness.run_steps(30);
+    let size = harness.state().editor.document().base().size();
+    assert_eq!((size.width(), size.height()), (100, 200));
+    harness.get_by_label("Image").click();
+    harness.run_steps(4);
+    harness.get_by_label("Canvas size...").click();
+    harness.run_steps(30);
+    assert!(
+        harness.state().editor.form.is_some(),
+        "the dialog asks for the margins"
+    );
+    key(&mut harness, Modifiers::NONE, Key::F4);
+    assert_eq!(
+        harness.state().editor.tool,
+        Tool::Select,
+        "keys wait for the dialog"
+    );
+    harness.get_by_label("Apply").click();
+    harness.run_steps(4);
+    let size = harness.state().editor.document().base().size();
+    assert_eq!((size.width(), size.height()), (140, 240));
+    assert!(harness.state().editor.form.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_finished_job_says_how_it_ended() -> Result<()> {
+    let mut harness = window("window-jobs")?;
+    let editor = &mut harness.state_mut().editor;
+    editor.jobs.push(super::file_question::Job {
+        failure: "Cannot print",
+        work: Box::new(|| Err(anyhow::anyhow!("no printer"))),
+    });
+    editor.jobs.push(super::file_question::Job {
+        failure: "Cannot email",
+        work: Box::new(|| Ok("Sent".to_owned())),
+    });
+    for _ in 0..100 {
+        harness.step();
+        if harness.state().running.is_empty() && harness.state().editor.jobs.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label_contains("Cannot print: no printer")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("Sent").is_some());
     Ok(())
 }

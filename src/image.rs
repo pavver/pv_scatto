@@ -138,6 +138,25 @@ impl RgbImage {
         Ok(canvas)
     }
 
+    /// Gives the pixel `p` the colour `rgb`; a pixel outside the image is left alone.
+    pub fn set(&mut self, p: Pixel, rgb: [u8; 3]) {
+        self.blend(p, rgb, 1.0);
+    }
+
+    /// Mixes `rgb` into the pixel `p` by `amount`, from 0 (unchanged) to 1 (all `rgb`); a pixel
+    /// outside the image is left alone.
+    pub fn blend(&mut self, p: Pixel, rgb: [u8; 3], amount: f32) {
+        if p.x >= self.size.width() || p.y >= self.size.height() {
+            return;
+        }
+        let amount = amount.clamp(0.0, 1.0);
+        let at = self.offset(p.x, p.y);
+        for (channel, new) in self.rgb[at..at + 3].iter_mut().zip(rgb) {
+            let mixed = f32::from(*channel) * (1.0 - amount) + f32::from(new) * amount;
+            *channel = mixed.round() as u8;
+        }
+    }
+
     /// The index of the first byte of pixel (`x`, `y`).
     fn offset(&self, x: u32, y: u32) -> usize {
         3 * (y as usize * self.size.width() as usize + x as usize)
@@ -148,6 +167,23 @@ impl RgbImage {
 mod tests {
     use super::*;
     use crate::test_support::{counting, px, rect, size};
+
+    #[test]
+    fn set_and_blend_change_one_pixel_inside_the_image() {
+        let mut image = counting();
+        image.set(px(1, 1), [200, 100, 50]);
+        assert_eq!(image.pixel(px(1, 1)), Some([200, 100, 50]));
+        image.blend(px(1, 1), [0, 0, 0], 0.5);
+        assert_eq!(image.pixel(px(1, 1)), Some([100, 50, 25]));
+        image.blend(px(1, 1), [0, 0, 0], 0.0);
+        assert_eq!(image.pixel(px(1, 1)), Some([100, 50, 25]));
+        image.blend(px(0, 0), [255, 255, 255], 7.0);
+        assert_eq!(image.pixel(px(0, 0)), Some([255, 255, 255]));
+        let before = image.clone();
+        image.set(px(4, 0), [1, 1, 1]);
+        image.set(px(0, 3), [1, 1, 1]);
+        assert_eq!(image, before, "outside the image nothing changes");
+    }
 
     #[test]
     fn the_buffer_must_match_the_size() -> Result<()> {

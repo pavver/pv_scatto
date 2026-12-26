@@ -13,7 +13,9 @@ use pv_scatto::geometry::Size;
 use pv_scatto::launcher::show_failure;
 use pv_scatto::mode::{Mode, Record, Scroll, Tool, Whole};
 use pv_scatto::overlay::Outcome;
-use pv_scatto::{capture, clipboard, handoff, install, record, save, settings, tools, tray};
+use pv_scatto::{
+    capture, clipboard, handoff, install, output, record, save, settings, tools, tray,
+};
 
 #[derive(Parser)]
 #[command(
@@ -47,13 +49,14 @@ enum Command {
     Tool(Tool),
     #[command(flatten)]
     Record(Recording),
-    /// Open a PNG image or a pv_scatto project (.pvs.png) in the editor; `-` reads a PNG from
+    /// Open an image (PNG, JPEG, WebP, BMP, GIF, TIFF) or a pv_scatto project (.pvs.png) in the
+    /// editor; `-` reads a PNG from
     /// stdin, as a capture hands it over.
     Edit {
         #[arg(value_name = "FILE")]
         file: PathBuf,
     },
-    /// Pin a PNG image to the screen in a small window of its own; `-` reads a PNG from stdin,
+    /// Pin an image to the screen in a small window of its own; `-` reads a PNG from stdin,
     /// as the editor hands it over.
     Pin {
         #[arg(value_name = "FILE")]
@@ -236,9 +239,9 @@ fn pin(file: &Path) -> Result<()> {
         handoff::reply(&taken)?;
         taken?
     } else {
-        save::read_png(file).map_err(say)?
+        output::format::read(file).map_err(say)?
     };
-    tools::pin::run(image, outputs()?).map_err(say)
+    tools::pin::run(image, outputs().map_err(say)?).map_err(say)
 }
 
 /// Where a window saves and copies: the screenshot folder and this executable.
@@ -246,6 +249,7 @@ fn outputs() -> Result<Outputs> {
     Ok(Outputs {
         folder: save::screenshot_dir()?,
         server: exe()?,
+        encoding: settings::load(&settings::settings_file()?)?.encoding,
     })
 }
 

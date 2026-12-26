@@ -161,7 +161,7 @@ fn length(ui: &mut Ui, label: &str, value: &mut Length, min: f64, max: f64) -> b
     changed
 }
 
-fn opacity(ui: &mut Ui, value: &mut Opacity) -> bool {
+pub(super) fn opacity(ui: &mut Ui, value: &mut Opacity) -> bool {
     let mut number = Some(value.fraction() as f64 * 100.0);
     let response = NumberField::new(&mut number)
         .label("Opacity")

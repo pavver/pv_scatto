@@ -1,16 +1,18 @@
 //! Delivering a confirmed selection: crop the frozen screen exactly, then either open it in the
-//! editor window, or save it as a PNG in the screenshot folder and put the same PNG on the
-//! clipboard.
+//! editor window, or save it in the screenshot folder in the save format and put it on the
+//! clipboard as a PNG.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
 use crate::clipboard;
+use crate::editor::output::save_in;
 use crate::geometry::PixelRect;
 use crate::handoff;
 use crate::image::RgbImage;
-use crate::save::{PNG, encode_png, save_now};
+use crate::output::format::Encoding;
+use crate::save::encode_png;
 
 /// The `pv_scatto` arguments of an editor that reads its image from stdin.
 pub const EDIT_STDIN: [&str; 2] = ["edit", "-"];
@@ -38,6 +40,7 @@ pub enum Delivered {
 struct Saved {
     rect: PixelRect,
     path: PathBuf,
+    /// The PNG the clipboard gets.
     png: Vec<u8>,
 }
 
@@ -48,6 +51,7 @@ pub struct Export {
     dir: PathBuf,
     server: PathBuf,
     after: AfterCapture,
+    encoding: Encoding,
     saved: Option<Saved>,
 }
 
@@ -59,6 +63,7 @@ impl Export {
             dir,
             server,
             after: AfterCapture::Save,
+            encoding: Encoding::default(),
             saved: None,
         }
     }
@@ -66,6 +71,11 @@ impl Export {
     /// The same export, delivering as `after` says.
     pub fn after(self, after: AfterCapture) -> Self {
         Self { after, ..self }
+    }
+
+    /// The same export, saving files as `encoding` says.
+    pub fn encoding(self, encoding: Encoding) -> Self {
+        Self { encoding, ..self }
     }
 
     /// Delivers `rect` of `image` as the export was told to.
@@ -100,8 +110,9 @@ impl Export {
     }
 
     fn save(&self, image: &RgbImage, rect: PixelRect) -> Result<Saved> {
-        let png = encode_png(&image.crop(rect)?)?;
-        let path = save_now(&self.dir, PNG, &png)?;
+        let crop = image.crop(rect)?;
+        let png = encode_png(&crop)?;
+        let path = save_in(&crop, &self.dir, self.encoding)?;
         Ok(Saved { rect, path, png })
     }
 }
@@ -111,6 +122,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::output::format::{Format, read};
     use crate::test_support::{Stub, kept, rect, scratch, size, stub_server};
 
     /// A 4x2 image whose bytes count up from 0.
@@ -132,6 +144,28 @@ mod tests {
         assert_eq!(path.parent(), Some(dir.as_path()));
         let want = encode_png(&image()?.crop(rect((1, 0), (2, 1)))?)?;
         assert_eq!(fs::read(&path)?, want);
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn deliver_saves_in_the_save_format_and_copies_a_png() -> Result<()> {
+        let dir = scratch("export-format")?;
+        let bmp = Encoding {
+            format: Format::Bmp,
+            ..Encoding::default()
+        };
+        let mut export = Export::new(dir.clone(), stub_server(Stub::Ready)?).encoding(bmp);
+        let Delivered::Saved(path) = export.deliver(&image()?, rect((1, 0), (2, 1)))? else {
+            return Err(anyhow::anyhow!("not saved"));
+        };
+        assert_eq!(path.extension(), Some(std::ffi::OsStr::new("bmp")));
+        assert_eq!(read(&path)?, image()?.crop(rect((1, 0), (2, 1)))?);
+        let copied = export.saved.as_ref().map(|saved| saved.png.clone());
+        assert_eq!(
+            copied,
+            Some(encode_png(&image()?.crop(rect((1, 0), (2, 1)))?)?)
+        );
         fs::remove_dir_all(&dir)?;
         Ok(())
     }
