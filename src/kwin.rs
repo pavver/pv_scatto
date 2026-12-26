@@ -1,5 +1,5 @@
 //! Screen capture on KDE Plasma (Wayland) through KWin's private `org.kde.KWin.ScreenShot2`
-//! D-Bus interface.
+//! D-Bus interface, and picking a window by its id through `org.kde.KWin`.
 //!
 //! Protocol summary (interface version 5, KWin 6.8):
 //! * Every method takes an options dict `a{sv}` and a pipe write end `h`.
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::Read;
 
 use anyhow::{Context, Result, anyhow, ensure};
-use zbus::{Connection, Fd, OwnedVariant, Variant};
+use zbus::{Connection, Fd, Message, OwnedVariant, Variant};
 
 use crate::geometry::Size;
 use crate::image::RgbImage;
@@ -27,28 +27,39 @@ const INTERFACE: &str = "org.kde.KWin.ScreenShot2";
 /// The reply metadata of a ScreenShot2 call.
 type Metadata = HashMap<String, OwnedVariant>;
 
-/// The error KWin answers when the user cancels a pick.
-const CANCELLED: &str = "org.kde.KWin.ScreenShot2.Error.Cancelled";
+/// The errors KWin answers when the user cancels a pick: a capture's, and a window query's.
+const CANCELLED: [&str; 2] = [
+    "org.kde.KWin.ScreenShot2.Error.Cancelled",
+    "org.kde.KWin.Error.UserCancel",
+];
 
 /// `kind` of `CaptureInteractive` that picks a window.
 const PICK_WINDOW: u32 = 0;
 
 /// A ScreenShot2 capture call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Call {
+enum Call<'a> {
     ActiveScreen,
     ActiveWindow,
     /// KWin asks the user to click a window, then captures it.
     PickWindow,
+    /// The window of this id, its content only.
+    Window(&'a str),
 }
 
-impl Call {
+impl Call<'_> {
     fn method(self) -> &'static str {
         match self {
             Self::ActiveScreen => "CaptureActiveScreen",
             Self::ActiveWindow => "CaptureActiveWindow",
             Self::PickWindow => "CaptureInteractive",
+            Self::Window(_) => "CaptureWindow",
         }
+    }
+
+    /// Whether the title bar and frame are in the image: only a window's content is not.
+    fn decorated(self) -> bool {
+        !matches!(self, Self::Window(_))
     }
 }
 
@@ -68,10 +79,52 @@ pub fn capture_active_window() -> Result<RgbImage> {
 /// user cancels with Esc or a right click. The call waits for the user however long it takes:
 /// KWin stays in pick mode until they answer, so giving up early would leave it there.
 pub fn pick_window() -> Result<Option<RgbImage>> {
-    match zbus::block_on(capture(Call::PickWindow)) {
+    picked(zbus::block_on(capture(Call::PickWindow)))
+}
+
+/// Captures the content of the window `id` names, without its title bar, in device pixels; the
+/// window need not be in front.
+pub fn capture_window(id: &str) -> Result<RgbImage> {
+    zbus::block_on(capture(Call::Window(id)))
+}
+
+/// Lets the user click a window and returns its id; none when the user cancels. The pointer stays
+/// where the user clicked, and KWin keeps the click to itself. Like [`pick_window`], it waits
+/// for the user however long it takes.
+pub fn pick_window_id() -> Result<Option<String>> {
+    picked(zbus::block_on(query_window()))
+}
+
+/// The result of a pick: none when the user cancelled it.
+fn picked<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
         Err(error) if is_cancelled(&error) => Ok(None),
         result => result.map(Some),
     }
+}
+
+async fn session() -> Result<Connection> {
+    Connection::session()
+        .await
+        .context("cannot connect to the D-Bus session bus")
+}
+
+async fn query_window() -> Result<String> {
+    let info: Metadata = session()
+        .await?
+        .call_method(
+            Some(SERVICE),
+            "/KWin",
+            Some(SERVICE),
+            "queryWindowInfo",
+            &(),
+        )
+        .await
+        .context("KWin queryWindowInfo failed (pv_scatto needs KDE Plasma 6 on Wayland)")?
+        .body()
+        .deserialize()
+        .context("unexpected KWin window info")?;
+    text(&info, "uuid").map(str::to_owned)
 }
 
 /// Whether `error` is KWin's answer to a cancelled pick.
@@ -79,23 +132,20 @@ fn is_cancelled(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         matches!(
             cause.downcast_ref::<zbus::Error>(),
-            Some(zbus::Error::MethodError(name, _, _)) if name.as_str() == CANCELLED
+            Some(zbus::Error::MethodError(name, _, _)) if CANCELLED.contains(&name.as_str())
         )
     })
 }
 
 /// Makes one capture call and decodes the image.
-async fn capture(call: Call) -> Result<RgbImage> {
-    let connection = Connection::session()
-        .await
-        .context("cannot connect to the D-Bus session bus")?;
-    let (metadata, data) = self::call(&connection, call).await?;
+async fn capture(call: Call<'_>) -> Result<RgbImage> {
+    let (metadata, data) = self::call(&session().await?, call).await?;
     parse_reply(&metadata, &data)
 }
 
 /// Makes `call` with the options and a fresh pipe; returns the reply metadata and the bytes KWin
 /// wrote into the pipe.
-async fn call(connection: &Connection, call: Call) -> Result<(Metadata, Vec<u8>)> {
+async fn call(connection: &Connection, call: Call<'_>) -> Result<(Metadata, Vec<u8>)> {
     let (mut reader, writer) = std::io::pipe().context("cannot create a pipe")?;
     // Drain the pipe concurrently: KWin writes after replying, and images are far larger than
     // the pipe buffer.
@@ -105,7 +155,7 @@ async fn call(connection: &Connection, call: Call) -> Result<(Metadata, Vec<u8>)
     });
     let options = HashMap::from([
         ("include-cursor", Variant::from(false)),
-        ("include-decoration", Variant::from(true)),
+        ("include-decoration", Variant::from(call.decorated())),
         ("include-shadow", Variant::from(false)),
         ("native-resolution", Variant::from(true)),
         ("hide-caller-windows", Variant::from(true)),
@@ -113,17 +163,10 @@ async fn call(connection: &Connection, call: Call) -> Result<(Metadata, Vec<u8>)
     let method = call.method();
     let pipe = Fd::from(&writer);
     let reply = match call {
-        Call::PickWindow => {
-            let body = (PICK_WINDOW, options, pipe);
-            connection
-                .call_method(Some(SERVICE), PATH, Some(INTERFACE), method, &body)
-                .await
-        }
+        Call::PickWindow => screenshot(connection, method, &(PICK_WINDOW, options, pipe)).await,
+        Call::Window(id) => screenshot(connection, method, &(id, options, pipe)).await,
         Call::ActiveScreen | Call::ActiveWindow => {
-            let body = (options, pipe);
-            connection
-                .call_method(Some(SERVICE), PATH, Some(INTERFACE), method, &body)
-                .await
+            screenshot(connection, method, &(options, pipe)).await
         }
     };
     // Close our copy of the write end so the reader sees EOF once KWin is done.
@@ -138,6 +181,16 @@ async fn call(connection: &Connection, call: Call) -> Result<(Metadata, Vec<u8>)
         .map_err(|_| anyhow!("the pipe reader thread panicked"))?
         .context("cannot read the image from KWin")?;
     Ok((metadata, data))
+}
+
+/// Calls the ScreenShot2 `method` with `body`.
+async fn screenshot<B>(connection: &Connection, method: &str, body: &B) -> zbus::Result<Message>
+where
+    B: serde::Serialize + zbus::zvariant::DynamicType,
+{
+    connection
+        .call_method(Some(SERVICE), PATH, Some(INTERFACE), method, body)
+        .await
 }
 
 /// Decodes the image a reply's metadata describes from the bytes KWin wrote.
@@ -253,7 +306,9 @@ mod tests {
 
     #[test]
     fn only_kwins_cancel_answer_counts_as_cancelled() -> Result<()> {
-        assert!(is_cancelled(&method_error(CANCELLED)?));
+        for name in CANCELLED {
+            assert!(is_cancelled(&method_error(name)?));
+        }
         assert!(!is_cancelled(&method_error(
             "org.kde.KWin.ScreenShot2.Error.InvalidWindow"
         )?));
@@ -266,6 +321,15 @@ mod tests {
         assert_eq!(Call::ActiveScreen.method(), "CaptureActiveScreen");
         assert_eq!(Call::ActiveWindow.method(), "CaptureActiveWindow");
         assert_eq!(Call::PickWindow.method(), "CaptureInteractive");
+        assert_eq!(Call::Window("{id}").method(), "CaptureWindow");
+    }
+
+    #[test]
+    fn only_a_window_by_id_is_captured_without_its_title_bar() {
+        assert!(Call::ActiveWindow.decorated());
+        assert!(Call::PickWindow.decorated());
+        assert!(Call::ActiveScreen.decorated());
+        assert!(!Call::Window("{id}").decorated());
     }
 
     #[test]

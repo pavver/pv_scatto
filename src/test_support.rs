@@ -39,13 +39,16 @@ pub fn counting() -> RgbImage {
 }
 
 /// A stand-in for the pv_scatto executable in `dir`: it appends its arguments as a line to
-/// `args` in `dir`; a `pick` then waits a minute, like a pick nobody answers.
+/// `args` in `dir`; a `pick` then waits a minute, like a pick nobody answers, and a scrolling
+/// capture waits for a line on stdin and appends `stopped` and that line.
 pub fn fake_pv_scatto(dir: &Path) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let exe = dir.join("fake_pv_scatto");
+    let args = dir.join("args");
     let script = format!(
-        "#!/bin/sh\necho \"$@\" >> {}\n[ \"$1\" = pick ] && exec sleep 60\nexit 0\n",
-        dir.join("args").display()
+        "#!/bin/sh\necho \"$@\" >> {args}\n[ \"$1\" = pick ] && exec sleep 60\n\
+         case \"$1\" in scroll-*) read line; echo \"stopped $line\" >> {args};; esac\nexit 0\n",
+        args = args.display()
     );
     std::fs::write(&exe, script)?;
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;

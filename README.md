@@ -2,7 +2,7 @@
 
 An open-source screenshot tool for Linux, written in Rust, inspired by FastStone Capture.
 
-**Status:** early. It runs in the tray and captures a region, a fixed-size region, the active monitor, the active window or a clicked window, with an optional delay, then opens the capture in an editor to annotate, save and copy.
+**Status:** early. It runs in the tray and captures a region, a fixed-size region, the active monitor, the active window, a clicked window or a scrolling window, with an optional delay, then opens the capture in an editor to annotate, save and copy.
 The UI is egui with the [Operator Design System](https://github.com/pavver/operator-design-system).
 The prototype that proved the capture paths is kept under the git tag `prototype`.
 
@@ -25,6 +25,7 @@ A left click on the icon captures a region.
 Only one tray runs per session: launching it again prints `pv_scatto is already running in the tray` and exits.
 Each capture runs as its own `pv_scatto <mode>` process; a failed one shows a notification.
 A new capture request stops the running capture and starts: a forgotten overlay or pick never blocks the hotkeys.
+The exception is a scrolling capture: another scrolling request asks it to finish and keep what it has, and starts nothing.
 While KWin waits for a window to be picked (Shift+Print), it takes every key and click itself, hotkeys included, until you click a window, or cancel with Esc or a right click.
 
 When its executable is replaced on disk, as a package upgrade does, the running tray restarts itself into the new version within a few seconds (after the running capture ends), so the icon and the hotkeys come back without logging out.
@@ -42,6 +43,8 @@ pv_scatto asks for FastStone Capture's defaults:
 | Shift+Print | a window you click |
 | Ctrl+Print | a region |
 | Ctrl+Shift+Alt+Print | a fixed 640 x 480 region |
+| Ctrl+Alt+Print | a scrolling window from the top (FastStone's scrolling hotkey) |
+| Shift+Alt+Print | a scrolling window from where it is |
 | (none) | repeat the last capture |
 
 Change them in System Settings > Keyboard > Shortcuts, under pv_scatto.
@@ -60,6 +63,8 @@ cargo build --release
 ./target/release/pv_scatto full            # the active monitor
 ./target/release/pv_scatto window          # the active window, with its title bar
 ./target/release/pv_scatto pick            # click a window; Esc cancels
+./target/release/pv_scatto scroll-page     # click a window: scroll it to the top, capture down to the end
+./target/release/pv_scatto scroll-here     # click a window: capture from where it is down to the end
 ./target/release/pv_scatto repeat          # the last area, or the last whole capture
 ```
 
@@ -68,6 +73,26 @@ A countdown window would take the focus on Wayland and so change the active wind
 `repeat` takes the last region or fixed frame again as the same rectangle of the active monitor, without the overlay, or runs the last `full`, `window` or `pick` again.
 The last capture is kept in `~/.local/state/pv_scatto/last`.
 A translucent window comes out composited onto black.
+
+### Scrolling window
+
+`scroll-page` and `scroll-here` (tray: "Capture a scrolling window from the top" / "from here") ask KWin to pick a window: click the part of it that scrolls, such as a page, a chat or an editor pane.
+The click is KWin's own and does not reach the app; the pointer stays there, and pv_scatto turns the mouse wheel under it through KWin fake input, so leave the mouse still until it ends.
+`scroll-page` first scrolls up until the content stops moving, then captures; `scroll-here` captures from where the window is now, for a chat or feed scrolled by hand to where the capture should begin.
+Both step down until the content stops moving, then scroll the window back to about where it was (left at the end when `scroll-page` cannot find where it was) and hand the tall image on like any capture (editor, or save and copy).
+If even a single wheel click moves the content too far to line up the frames, the capture keeps what it has and says so in a notification.
+Each step scrolls about half of the moving part of the window and waits until the window stops changing, since apps animate their scrolling.
+The frames come from KWin by the window's id, without its title bar, so other windows over it do not spoil them.
+
+Rows that stay the same at the top and bottom of the window while the content moves (a sticky header, a chat's title and input box, a footer) are kept once: the top from the first frame, the bottom from the last.
+A small patch that stays put while the content under it moves, such as a "back to top" button, is kept out of the middle and appears once, in the last frame (and in the first, if it shows there), as long as that leaves each step a third of the window to scroll.
+A side panel that does not scroll is repeated down the image.
+
+Pressing a scrolling hotkey (or tray entry) again stops early and keeps what was captured; run from a terminal, Enter does the same.
+Esc does not stop it: pv_scatto has no window that could take the key without stealing the focus from the scrolled app.
+The image is at most `scroll_max_height` pixels high (`scroll_max_height = 30000` by default in the settings file, from 100 to 100000), so an endless feed does not run away.
+While KWin waits for the click it takes every key, hotkeys included; Esc or a right click cancels.
+A scrolling capture is not taken again by `repeat`.
 
 ### Region and fixed frame
 

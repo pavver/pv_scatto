@@ -12,21 +12,24 @@ use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant};
 
 use crate::install::APP_ID;
 use crate::launcher::Launcher;
-use crate::mode::{FIXED_SIZE, Mode, Whole};
+use crate::mode::{FIXED_SIZE, Mode, Scroll, Whole};
 use crate::portal::{PORTAL, PORTAL_PATH, next, request};
 
 const GLOBAL_SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 
 /// The modes that get a global shortcut, with the trigger pv_scatto asks for first: FastStone
-/// Capture's defaults (Ctrl+Shift+PrtSc freehand and Ctrl+Alt+PrtSc scrolling wait for those
-/// modes). The user can change or set any of them.
-const SHORTCUTS: [(Mode, Option<&str>); 6] = [
+/// Capture's defaults, among them Ctrl+Alt+PrtSc for a scrolling page, and Shift+Alt+PrtSc, free
+/// in FastStone and Plasma, for scrolling from here (FastStone's Ctrl+Shift+PrtSc freehand waits
+/// for that mode). The user can change or set any of them.
+const SHORTCUTS: [(Mode, Option<&str>); 8] = [
     (Mode::Whole(Whole::Screen), Some("Print")),
     (Mode::Whole(Whole::Window), Some("ALT+Print")),
     (Mode::Whole(Whole::Pick), Some("SHIFT+Print")),
     (Mode::Region, Some("CTRL+Print")),
     (Mode::Fixed(FIXED_SIZE), Some("CTRL+SHIFT+ALT+Print")),
+    (Mode::Scroll(Scroll::Page), Some("CTRL+ALT+Print")),
+    (Mode::Scroll(Scroll::Here), Some("SHIFT+ALT+Print")),
     (Mode::Repeat, None),
 ];
 
@@ -173,8 +176,16 @@ mod tests {
             trigger("fixed 640 480"),
             Some("\"CTRL+SHIFT+ALT+Print\"".to_owned())
         );
+        assert_eq!(
+            trigger("scroll-page"),
+            Some("\"CTRL+ALT+Print\"".to_owned())
+        );
+        assert_eq!(
+            trigger("scroll-here"),
+            Some("\"SHIFT+ALT+Print\"".to_owned())
+        );
         assert_eq!(trigger("repeat"), None);
-        assert_eq!(list.len(), 6);
+        assert_eq!(list.len(), 8);
         let described = list
             .iter()
             .all(|(_, options)| options.contains_key("description"));

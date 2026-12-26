@@ -19,9 +19,7 @@ use pv_scatto::geometry::{Pixel, PixelRect};
 use pv_scatto::image::RgbImage;
 use pv_scatto::{kwin, save};
 
-mod fake_input;
-
-use fake_input::FakeInput;
+use pv_scatto::fake_input::FakeInput;
 
 /// Linux input event codes.
 const KEY_ENTER: u32 = 28;

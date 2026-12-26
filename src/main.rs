@@ -11,7 +11,7 @@ use pv_scatto::editor_window::{self, session::Opened, session::Outputs};
 use pv_scatto::export::{Delivered, Export};
 use pv_scatto::geometry::Size;
 use pv_scatto::launcher::show_failure;
-use pv_scatto::mode::{Mode, Whole};
+use pv_scatto::mode::{Mode, Scroll, Whole};
 use pv_scatto::overlay::Outcome;
 use pv_scatto::{capture, clipboard, handoff, install, save, settings, tray};
 
@@ -76,6 +76,11 @@ enum Capture {
         #[command(flatten)]
         delay: Delay,
     },
+    /// Click a window, scroll it to the top, then capture it scrolling down to the end. Press
+    /// the hotkey again (or Enter in a terminal) to stop early and keep what is captured.
+    ScrollPage(Delay),
+    /// Click a window and capture it scrolling down from where it is to the end.
+    ScrollHere(Delay),
     /// Capture the last area again, or repeat the last whole-window or monitor capture.
     Repeat(Delay),
 }
@@ -97,6 +102,8 @@ impl Capture {
                     .ok_or_else(|| anyhow!("a fixed size needs at least one pixel each way"))?;
                 (Mode::Fixed(size), delay)
             }
+            Self::ScrollPage(Delay { delay }) => (Mode::Scroll(Scroll::Page), delay),
+            Self::ScrollHere(Delay { delay }) => (Mode::Scroll(Scroll::Here), delay),
             Self::Repeat(Delay { delay }) => (Mode::Repeat, delay),
         })
     }
@@ -195,6 +202,8 @@ mod tests {
             Mode::Whole(Whole::Screen),
             Mode::Whole(Whole::Window),
             Mode::Whole(Whole::Pick),
+            Mode::Scroll(Scroll::Page),
+            Mode::Scroll(Scroll::Here),
             Mode::Repeat,
         ];
         for mode in modes {

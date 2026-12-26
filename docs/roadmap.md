@@ -39,15 +39,16 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | :--- | :--- | :--- |
 | Wheel injection through KWin fake input, no prompt | M2 | ✅ |
 | Scroll direction calibration (the portal's sign differs) | M2 | ⬜ |
-| Mode "Page": scroll to the top first, then capture down to the end | M2 | ⬜ |
-| Mode "From here": capture from the current position down to the end (chats, feeds) (**new**) | M2 | ⬜ |
-| Sticky headers, footers and input boxes kept only once (**new**, FastStone repeats them) | M2 | 🔬 (fixed rows are visible in the frame diff) |
-| Masking floating elements such as "back to top" buttons (**new**) | M2 | ⬜ |
-| Adaptive scroll step that keeps an overlap | M2 | ⬜ |
+| Mode "Page": scroll to the top first, then capture down to the end | M2 | 🔬 (`scroll-page`, Ctrl+Alt+Print; window picked by a KWin click) |
+| Mode "From here": capture from the current position down to the end (chats, feeds) (**new**) | M2 | 🔬 (`scroll-here`, Shift+Alt+Print) |
+| Sticky headers, footers and input boxes kept only once (**new**, FastStone repeats them) | M2 | 🔬 (rows equal at either end of the first moving pair; tested on synthetic frames) |
+| Masking floating elements such as "back to top" buttons (**new**) | M2 | 🔬 (column segments that stay put while content moves wait for a later frame) |
+| Adaptive scroll step that keeps an overlap | M2 | 🔬 (learns rows per click, aims at 45% of the band, halves a step that loses the overlap) |
 | Scroll refresh time setting | M2 | ⬜ |
 | Custom scroll mode: scroll by hand while pv_scatto captures | M2 | ⬜ |
-| Scroll the window back to where the user was (**new**) | M2 | ⬜ |
-| Maximum height limit | M2 | ⬜ |
+| Scroll the window back to where the user was (**new**) | M2 | 🔬 (by the measured rows per click: approximate where scrolling accelerates) |
+| Stop early with the hotkey again, keeping what is captured | M2 | 🔬 (Esc is not caught: no window to take it without stealing focus) |
+| Maximum height limit | M2 | 🔬 (`scroll_max_height` in the settings file, default 30000) |
 
 ## 3. Capture toolbar and tray
 

@@ -7,9 +7,11 @@
 //! * `guides`: how the guide lines through the pointer contrast with the screen, `lightness`
 //!   (the same hue, lighter or darker) or `hue` (another hue);
 //! * `after_capture`: `editor` opens every capture in the editor window, `save` saves it to the
-//!   screenshot folder and copies it to the clipboard at once.
+//!   screenshot folder and copies it to the clipboard at once;
+//! * `scroll_max_height`: the most rows of pixels a scrolling capture takes, from
+//!   [`MIN_SCROLL_HEIGHT`] to [`MAX_SCROLL_HEIGHT`], so an endless feed does not run away.
 //!
-//! A missing file or key means the default, the first word of each.
+//! A missing file or key means the default: the first word of each, and [`SCROLL_HEIGHT`] rows.
 
 use std::path::{Path, PathBuf};
 
@@ -20,8 +22,15 @@ use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
 use crate::save::{read_if_present, replace};
 
+/// The default height limit of a scrolling capture, in rows of pixels.
+pub const SCROLL_HEIGHT: u32 = 30_000;
+/// The lowest height limit a user can set.
+pub const MIN_SCROLL_HEIGHT: u32 = 100;
+/// The highest height limit a user can set: about a gigabyte at 4K width.
+pub const MAX_SCROLL_HEIGHT: u32 = 100_000;
+
 /// Every setting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// What releasing the button after drawing a region does.
     pub region: OnRelease,
@@ -29,6 +38,19 @@ pub struct Settings {
     pub guides: Tint,
     /// What happens to a capture once it is taken.
     pub after_capture: AfterCapture,
+    /// The most rows a scrolling capture takes.
+    pub scroll_max_height: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            region: OnRelease::default(),
+            guides: Tint::default(),
+            after_capture: AfterCapture::default(),
+            scroll_max_height: SCROLL_HEIGHT,
+        }
+    }
 }
 
 /// The word of an after-capture choice in the file.
@@ -59,10 +81,12 @@ impl Settings {
     /// The text of the settings file.
     fn to_text(self) -> String {
         format!(
-            "# pv_scatto settings\nregion = {}\nguides = {}\nafter_capture = {}\n",
+            "# pv_scatto settings\nregion = {}\nguides = {}\nafter_capture = {}\n\
+             scroll_max_height = {}\n",
             region_word(self.region),
             guides_word(self.guides),
-            after_word(self.after_capture)
+            after_word(self.after_capture),
+            self.scroll_max_height
         )
     }
 
@@ -81,6 +105,7 @@ impl Settings {
                 ("region", value) => settings.region = region(value)?,
                 ("guides", value) => settings.guides = guides(value)?,
                 ("after_capture", value) => settings.after_capture = after(value)?,
+                ("scroll_max_height", value) => settings.scroll_max_height = height(value)?,
                 (key, _) => bail!("unknown setting `{key}` on line {}", number + 1),
             }
         }
@@ -110,6 +135,19 @@ fn after(word: &str) -> Result<AfterCapture> {
         .into_iter()
         .find(|&after| after_word(after) == word)
         .ok_or_else(|| anyhow!("`after_capture` is `editor` or `save`, not `{word}`"))
+}
+
+/// The scrolling height limit `word` stands for.
+fn height(word: &str) -> Result<u32> {
+    word.parse()
+        .ok()
+        .filter(|rows| (MIN_SCROLL_HEIGHT..=MAX_SCROLL_HEIGHT).contains(rows))
+        .ok_or_else(|| {
+            anyhow!(
+                "`scroll_max_height` is a number of pixels from {MIN_SCROLL_HEIGHT} to \
+                 {MAX_SCROLL_HEIGHT}, not `{word}`"
+            )
+        })
 }
 
 /// The settings file in the XDG config folder.
@@ -150,6 +188,7 @@ mod tests {
         assert_eq!(Settings::default().region, OnRelease::Capture);
         assert_eq!(Settings::default().guides, Tint::Lightness);
         assert_eq!(Settings::default().after_capture, AfterCapture::Editor);
+        assert_eq!(Settings::default().scroll_max_height, 30_000);
         assert_eq!(Settings::parse("").ok(), Some(Settings::default()));
     }
 
@@ -163,12 +202,17 @@ mod tests {
             after_capture: AfterCapture::Save,
             ..Settings::default()
         };
-        for settings in [Settings::default(), adjust(), hue, save] {
+        let short = Settings {
+            scroll_max_height: 5000,
+            ..Settings::default()
+        };
+        for settings in [Settings::default(), adjust(), hue, save, short] {
             assert_eq!(Settings::parse(&settings.to_text())?, settings);
         }
         assert_eq!(
             hue.to_text(),
-            "# pv_scatto settings\nregion = adjust\nguides = hue\nafter_capture = editor\n"
+            "# pv_scatto settings\nregion = adjust\nguides = hue\nafter_capture = editor\n\
+             scroll_max_height = 30000\n"
         );
         Ok(())
     }
@@ -194,6 +238,26 @@ mod tests {
         assert_eq!(
             error("after_capture = print"),
             Some("`after_capture` is `editor` or `save`, not `print`".to_owned())
+        );
+        for word in ["99", "100001", "tall", "-5"] {
+            assert_eq!(
+                error(&format!("scroll_max_height = {word}")),
+                Some(format!(
+                    "`scroll_max_height` is a number of pixels from 100 to 100000, not `{word}`"
+                ))
+            );
+        }
+        assert_eq!(
+            Settings::parse("scroll_max_height = 100")
+                .map(|s| s.scroll_max_height)
+                .ok(),
+            Some(100)
+        );
+        assert_eq!(
+            Settings::parse("scroll_max_height = 100000")
+                .map(|s| s.scroll_max_height)
+                .ok(),
+            Some(100_000)
         );
         assert_eq!(
             error("# a\nzoom = 2"),

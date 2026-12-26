@@ -1,5 +1,6 @@
-//! Pointer and keyboard input through KWin's `org_kde_kwin_fake_input` Wayland protocol, which
-//! KWin offers to unsandboxed clients without a prompt.
+//! Pointer, wheel and keyboard input through KWin's `org_kde_kwin_fake_input` Wayland protocol,
+//! which KWin offers to unsandboxed clients without a prompt: the scrolling capture turns the
+//! wheel with it, and the end-to-end example drives the overlay.
 
 use std::thread::sleep;
 use std::time::Duration;
@@ -12,6 +13,10 @@ use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKd
 
 /// The Linux input event code of the left mouse button.
 const BTN_LEFT: u32 = 0x110;
+/// `wl_pointer.axis` of vertical scrolling.
+const VERTICAL: u32 = 0;
+/// The axis value of one wheel click: libinput reports 15 degrees a click as 15.0.
+const WHEEL_CLICK: f64 = 15.0;
 
 struct State;
 
@@ -52,7 +57,10 @@ impl FakeInput {
         let fake: OrgKdeKwinFakeInput = globals
             .bind(&queue.handle(), 4..=4, ())
             .map_err(|e| anyhow!("org_kde_kwin_fake_input v4 is not available: {e}"))?;
-        fake.authenticate("pv_scatto e2e".into(), "end-to-end test".into());
+        fake.authenticate(
+            "pv_scatto".into(),
+            "pointer, wheel and keyboard input".into(),
+        );
         let mut this = Self { queue, fake };
         this.flush()?;
         Ok(this)
@@ -74,6 +82,16 @@ impl FakeInput {
     pub fn button(&mut self, pressed: bool) -> Result<()> {
         self.fake.button(BTN_LEFT, u32::from(pressed));
         self.flush()
+    }
+
+    /// Turns the wheel over whatever is under the pointer by `clicks`; positive scrolls down.
+    pub fn scroll(&mut self, clicks: i32) -> Result<()> {
+        let click = WHEEL_CLICK.copysign(f64::from(clicks));
+        for _ in 0..clicks.unsigned_abs() {
+            self.fake.axis(VERTICAL, click);
+            self.flush()?;
+        }
+        Ok(())
     }
 
     pub fn key(&mut self, key: u32) -> Result<()> {

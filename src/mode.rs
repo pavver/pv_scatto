@@ -19,6 +19,15 @@ pub enum Whole {
     Pick,
 }
 
+/// Where a scrolling capture starts; both go down to the end of the window's content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scroll {
+    /// The top of the page: the window is scrolled up first.
+    Page,
+    /// Where the window is scrolled now.
+    Here,
+}
+
 /// What the user asks to capture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -27,6 +36,8 @@ pub enum Mode {
     /// A frame of this size, positioned on the frozen screen.
     Fixed(Size),
     Whole(Whole),
+    /// A window the user picks, scrolled down and stitched into one tall image.
+    Scroll(Scroll),
     /// The last capture again: the same area, or the same whole capture.
     Repeat,
 }
@@ -45,6 +56,8 @@ impl Mode {
             Self::Whole(Whole::Screen) => word("full"),
             Self::Whole(Whole::Window) => word("window"),
             Self::Whole(Whole::Pick) => word("pick"),
+            Self::Scroll(Scroll::Page) => word("scroll-page"),
+            Self::Scroll(Scroll::Here) => word("scroll-here"),
             Self::Repeat => word("repeat"),
         }
     }
@@ -61,6 +74,8 @@ impl Mode {
             Self::Whole(Whole::Screen) => "Capture the active monitor".to_owned(),
             Self::Whole(Whole::Window) => "Capture the active window".to_owned(),
             Self::Whole(Whole::Pick) => "Pick a window to capture".to_owned(),
+            Self::Scroll(Scroll::Page) => "Capture a scrolling window from the top".to_owned(),
+            Self::Scroll(Scroll::Here) => "Capture a scrolling window from here".to_owned(),
             Self::Repeat => "Repeat the last capture".to_owned(),
         }
     }
@@ -79,6 +94,8 @@ mod tests {
             (Mode::Whole(Whole::Screen), vec!["full"]),
             (Mode::Whole(Whole::Window), vec!["window"]),
             (Mode::Whole(Whole::Pick), vec!["pick"]),
+            (Mode::Scroll(Scroll::Page), vec!["scroll-page"]),
+            (Mode::Scroll(Scroll::Here), vec!["scroll-here"]),
             (Mode::Repeat, vec!["repeat"]),
         ];
         for (mode, args) in cases {

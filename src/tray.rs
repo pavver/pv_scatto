@@ -19,7 +19,7 @@ use crate::geometry::Size;
 use crate::icon::{self, TRAY_ICON};
 use crate::install::APP_ID;
 use crate::launcher::{Launcher, show_failure};
-use crate::mode::{FIXED_SIZE, Mode, Whole};
+use crate::mode::{FIXED_SIZE, Mode, Scroll, Whole};
 use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
 use crate::portal::{Choose, choose_png};
@@ -238,7 +238,8 @@ impl ksni::Tray for Tray {
             Self::capture_item(Mode::Region),
             Self::planned_item("Capture a freehand region"),
             Self::capture_item(Mode::Whole(Whole::Screen)),
-            Self::planned_item("Capture a scrolling window"),
+            Self::capture_item(Mode::Scroll(Scroll::Page)),
+            Self::capture_item(Mode::Scroll(Scroll::Here)),
             Self::fixed_menu(),
             Self::capture_item(Mode::Repeat),
             Self::planned_item("Record the screen"),
@@ -449,7 +450,8 @@ mod tests {
             "Capture a region".to_owned(),
             "~Capture a freehand region (planned)".to_owned(),
             "Capture the active monitor".to_owned(),
-            "~Capture a scrolling window (planned)".to_owned(),
+            "Capture a scrolling window from the top".to_owned(),
+            "Capture a scrolling window from here".to_owned(),
             format!("Capture a fixed-size region > {fixed}"),
             "Repeat the last capture".to_owned(),
             "~Record the screen (planned)".to_owned(),
@@ -490,7 +492,7 @@ mod tests {
         let launcher = recording_launcher(&dir)?;
         let mut tray = tray(&launcher, &dir);
         let menu = ksni::Tray::menu(&tray);
-        let Some(MenuItem::Submenu(fixed)) = menu.get(6) else {
+        let Some(MenuItem::Submenu(fixed)) = menu.get(7) else {
             return Err(anyhow!("no fixed-size submenu"));
         };
         let Some(MenuItem::Standard(item)) = fixed.submenu.get(1) else {
@@ -600,6 +602,7 @@ mod tests {
             region: OnRelease::Adjust,
             guides: Tint::Hue,
             after_capture: AfterCapture::Save,
+            scroll_max_height: 4000,
         };
         settings::save(&file, mine)?;
         assert_eq!(Tray::read_settings(&file), Some(mine));
