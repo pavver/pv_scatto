@@ -148,13 +148,13 @@ There is no video editor.
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
-| Record a window or a rectangle (PipeWire through the ScreenCast portal; full screen as a rectangle) | M6 | ⬜ |
-| Frame rate chosen by the user | M6 | ⬜ |
-| Smallest files: an efficient codec tuned for screen content (AV1 or HEVC, chosen after measuring), frames that did not change are not encoded again | M6 | ⬜ |
-| Key presses shown on the video | M6 | ⬜ |
-| Cursor drawn, with an optional highlight around it and marks for mouse clicks | M6 | ⬜ |
+| Record a window or a rectangle (full screen as a rectangle) | M6 | 🔬 (`record-region`, `record-window`, `record-screen`: KWin ScreenShot2 frames, no dialog; run live only on a locked screen; findings in `recorder-findings.md`) |
+| Frame rate chosen by the user | M6 | 🔬 (`record_fps`, 1 to 60; about 36 new frames a second of a 1080p monitor) |
+| Smallest files: an efficient codec tuned for screen content (AV1 or HEVC, chosen after measuring), frames that did not change are not encoded again | M6 | 🔬 (SVT-AV1 CRF 35 in MP4, exact repeats dropped; H.264 as a choice) |
+| Key presses shown on the video | M6 | ⬜ (needs KWin's screen-reader key monitor or the `input` group: the user decides, see `recorder-findings.md`) |
+| Cursor drawn, with an optional highlight around it and marks for mouse clicks | M6 | 🔬 (KWin draws the pointer; a halo from a KWin script's pointer reports; KWin's click rings effect while recording) |
 | Audio: microphone, system sound, both | M6 | ⬜ |
-| Pause and resume | M6 | ⬜ |
+| Pause and resume | M6 | 🔬 (pause hotkey and tray entry) |
 | Control bar that is never recorded | M6 | ⬜ |
 | Recover a recording after a crash | M6 | ⬜ |
 | Webcam overlay, scheduled recordings | Later | ⬜ |

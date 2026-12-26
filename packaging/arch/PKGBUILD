@@ -11,6 +11,7 @@ arch=('x86_64')
 url='https://github.com/pavver/pv_scatto'
 license=('MIT OR Apache-2.0')
 depends=(
+  'ffmpeg'
   'gcc-libs'
   'glibc'
   'kwin'

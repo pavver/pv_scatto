@@ -51,20 +51,41 @@ pub fn counting() -> RgbImage {
 }
 
 /// A stand-in for the pv_scatto executable in `dir`: it appends its arguments as a line to
-/// `args` in `dir`; a `pick` then waits a minute, like a pick nobody answers, and a scrolling
-/// capture waits for a line on stdin and appends `stopped` and that line.
+/// `args` in `dir`; a `pick` then waits a minute, like a pick nobody answers, a scrolling
+/// capture waits for a line on stdin and appends `stopped` and that line, and a recording
+/// appends `got` and each line on stdin until `stop`.
 pub fn fake_pv_scatto(dir: &Path) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let exe = dir.join("fake_pv_scatto");
     let args = dir.join("args");
     let script = format!(
         "#!/bin/sh\necho \"$@\" >> {args}\n[ \"$1\" = pick ] && exec sleep 60\n\
-         case \"$1\" in scroll-*) read line; echo \"stopped $line\" >> {args};; esac\nexit 0\n",
+         case \"$1\" in scroll-*) read line; echo \"stopped $line\" >> {args};;\n\
+         record-*) while read line; do echo \"got $line\" >> {args}; \
+         [ \"$line\" = stop ] && break; done;; esac\nexit 0\n",
         args = args.display()
     );
     std::fs::write(&exe, script)?;
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;
     Ok(exe)
+}
+
+/// Waits up to five seconds until `done` holds; returns whether it did.
+pub fn wait_until(done: impl Fn() -> bool) -> bool {
+    let begun = std::time::Instant::now();
+    while !done() {
+        if begun.elapsed() > std::time::Duration::from_secs(5) {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    true
+}
+
+/// Waits until the [`fake_pv_scatto`] in `dir` wrote exactly `args`; panics after five seconds.
+pub fn wait_for_args(dir: &Path, args: &str) {
+    let written = || std::fs::read_to_string(dir.join("args")).is_ok_and(|text| text == args);
+    assert!(wait_until(written), "the capture did not write {args:?}");
 }
 
 /// The path of the scratch folder `name` of this test process.

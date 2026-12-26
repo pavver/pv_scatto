@@ -1,10 +1,13 @@
 //! The resident tray app: a StatusNotifierItem with a menu of every capture mode, a delay, the
 //! settings and the screenshot folder, plus the global shortcuts. Only one runs per session, and
-//! it restarts itself when its executable is upgraded. Captures run through the [`Launcher`].
+//! it restarts itself when its executable is upgraded. Captures and recordings run through the
+//! [`Launchers`]; while a recording runs, the icon turns into a record mark and the menu offers to
+//! stop or pause it.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use ksni::blocking::TrayMethods;
@@ -17,10 +20,11 @@ use crate::export::{AfterCapture, EDIT_STDIN};
 use crate::geometry::Size;
 use crate::icon::{self, TRAY_ICON};
 use crate::install::APP_ID;
-use crate::launcher::{Launcher, show_failure};
-use crate::mode::{FIXED_SIZE, Mode, Scroll, Task, Tool, Whole};
+use crate::launcher::{Launchers, show_failure};
+use crate::mode::{FIXED_SIZE, Mode, Record, Scroll, Task, Tool, Whole};
 use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
+use crate::record::encoder::Codec;
 use crate::settings::{self, Settings};
 use crate::shortcuts;
 use crate::tools::{history, pin};
@@ -31,9 +35,14 @@ const DELAYS: [u32; 4] = [0, 3, 5, 10];
 /// The fixed region sizes the menu offers after the shortcut's [`FIXED_SIZE`].
 const FIXED_SIZES: [(u32, u32); 4] = [(800, 600), (1024, 768), (1280, 720), (1920, 1080)];
 
+/// The icon while a recording runs, from the icon theme.
+const RECORDING_ICON: &str = "media-record";
+/// How often the tray looks whether a recording started or ended, to change its icon and menu.
+const RECORDING_POLL: Duration = Duration::from_millis(500);
+
 /// The tray icon and its menu.
 struct Tray {
-    launcher: Arc<Launcher>,
+    launchers: Arc<Launchers>,
     /// The pv_scatto executable, which opens the editor on a chosen image.
     exe: PathBuf,
     folder: PathBuf,
@@ -52,7 +61,7 @@ impl Tray {
         StandardItem {
             label: task.label(),
             activate: Box::new(move |tray: &mut Self, _| {
-                tray.launcher.start(task);
+                tray.launchers.start(task);
             }),
             ..Default::default()
         }
@@ -119,8 +128,49 @@ impl Tray {
         .into()
     }
 
+    /// What to record; while a recording runs, stopping or pausing it instead.
+    fn record_menu(&self) -> MenuItem<Self> {
+        if !self.launchers.recordings.busy() {
+            return Submenu {
+                label: "Record the screen".to_owned(),
+                submenu: Record::ALL.map(Self::capture_item).into(),
+                ..Default::default()
+            }
+            .into();
+        }
+        let ask = |label: &str, what: &'static str, ask: fn(&Self) -> Result<()>| {
+            StandardItem {
+                label: label.to_owned(),
+                activate: Box::new(move |tray: &mut Self, _| {
+                    if let Err(error) = ask(tray) {
+                        show_failure(what, &format!("{error:#}"));
+                    }
+                }),
+                ..Default::default()
+            }
+            .into()
+        };
+        Submenu {
+            label: "Recording".to_owned(),
+            submenu: vec![
+                ask(
+                    "Stop and save the recording",
+                    "Cannot stop the recording",
+                    |tray| tray.launchers.recordings.stop_recording(),
+                ),
+                ask(
+                    "Pause or resume the recording",
+                    "Cannot pause the recording",
+                    |tray| tray.launchers.recordings.pause(),
+                ),
+            ],
+            ..Default::default()
+        }
+        .into()
+    }
+
     fn delay_menu(&self) -> MenuItem<Self> {
-        let delay = self.launcher.delay();
+        let delay = self.launchers.delay();
         let options = DELAYS.iter().map(|&seconds| RadioItem {
             label: match seconds {
                 0 => "No delay".to_owned(),
@@ -135,7 +185,7 @@ impl Tray {
                     selected: DELAYS.iter().position(|&s| s == delay).unwrap_or(0),
                     select: Box::new(|tray: &mut Self, index, _| {
                         if let Some(&seconds) = DELAYS.get(index) {
-                            tray.launcher.set_delay(seconds);
+                            tray.launchers.set_delay(seconds);
                         }
                     }),
                     options: options.collect(),
@@ -164,6 +214,28 @@ const AFTER_CHOICES: [(AfterCapture, &str); 2] = [
 const GUIDE_CHOICES: [(Tint, &str); 2] = [
     (Tint::Lightness, "Guide lines: lightness"),
     (Tint::Hue, "Guide lines: hue"),
+];
+
+/// The recording frame rates the Settings menu offers, with their labels; the settings file
+/// takes any from 1 to 60.
+const FPS_CHOICES: [(u32, &str); 5] = [
+    (10, "Recording: 10 frames a second"),
+    (15, "Recording: 15 frames a second"),
+    (24, "Recording: 24 frames a second"),
+    (30, "Recording: 30 frames a second"),
+    (60, "Recording: 60 frames a second"),
+];
+
+/// The recording codecs the Settings menu offers, with their labels.
+const CODEC_CHOICES: [(Codec, &str); 2] = [
+    (Codec::Av1, "Recording: AV1, the smallest files"),
+    (Codec::H264, "Recording: H.264, plays everywhere"),
+];
+
+/// The pointer highlight choices the Settings menu offers, with their labels.
+const HIGHLIGHT_CHOICES: [(bool, &str); 2] = [
+    (true, "Recording: highlight the pointer and clicks"),
+    (false, "Recording: plain pointer"),
 ];
 
 impl Tray {
@@ -224,6 +296,22 @@ impl Tray {
                 Self::choice(&GUIDE_CHOICES, now.map(|s| s.guides), |s, guides| {
                     s.guides = guides;
                 }),
+                MenuItem::Separator,
+                Self::choice(&FPS_CHOICES, now.map(|s| s.record_fps), |s, fps| {
+                    s.record_fps = fps;
+                }),
+                MenuItem::Separator,
+                Self::choice(&CODEC_CHOICES, now.map(|s| s.record_codec), |s, codec| {
+                    s.record_codec = codec;
+                }),
+                MenuItem::Separator,
+                Self::choice(
+                    &HIGHLIGHT_CHOICES,
+                    now.map(|s| s.record_highlight),
+                    |s, on| {
+                        s.record_highlight = on;
+                    },
+                ),
             ],
             ..Default::default()
         }
@@ -249,11 +337,17 @@ impl ksni::Tray for Tray {
     }
 
     fn title(&self) -> String {
-        APP_ID.to_owned()
+        match self.launchers.recordings.busy() {
+            true => format!("{APP_ID}: recording"),
+            false => APP_ID.to_owned(),
+        }
     }
 
     fn icon_name(&self) -> String {
-        TRAY_ICON.to_owned()
+        match self.launchers.recordings.busy() {
+            true => RECORDING_ICON.to_owned(),
+            false => TRAY_ICON.to_owned(),
+        }
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
@@ -262,7 +356,7 @@ impl ksni::Tray for Tray {
 
     /// A left click captures a region.
     fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
-        self.launcher.start(Mode::Region);
+        self.launchers.start(Mode::Region);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -276,7 +370,7 @@ impl ksni::Tray for Tray {
             Self::capture_item(Mode::Scroll(Scroll::Here)),
             Self::fixed_menu(),
             Self::capture_item(Mode::Repeat),
-            Self::planned_item("Record the screen"),
+            self.record_menu(),
             Self::tools_menu(),
             MenuItem::Separator,
             self.delay_menu(),
@@ -329,10 +423,10 @@ pub fn run(exe: PathBuf, folder: PathBuf, settings_file: PathBuf) -> Result<()> 
         println!("pv_scatto is already running in the tray");
         return Ok(());
     }
-    let launcher = Arc::new(Launcher::new(exe.clone()));
+    let launchers = Arc::new(Launchers::new(exe.clone()));
     let (quit, quitting) = channel();
     let tray = Tray {
-        launcher: Arc::clone(&launcher),
+        launchers: Arc::clone(&launchers),
         exe,
         folder,
         quit,
@@ -340,17 +434,35 @@ pub fn run(exe: PathBuf, folder: PathBuf, settings_file: PathBuf) -> Result<()> 
         settings: Tray::read_settings(&settings_file),
         settings_file,
     };
-    let _handle = tray.spawn().context("cannot show the tray icon")?;
-    let listener = Arc::clone(&launcher);
+    let handle = tray.spawn().context("cannot show the tray icon")?;
+    let watched = Arc::clone(&launchers);
+    std::thread::spawn(move || follow_recording(&watched, &handle));
+    let listener = Arc::clone(&launchers);
     std::thread::spawn(move || {
         if let Err(error) = shortcuts::listen(&listener) {
             show_failure("Global shortcuts are off", &format!("{error:#}"));
         }
     });
     let link = Path::new(upgrade::SELF_EXE);
-    match upgrade::until_quit_or_replaced(&quitting, upgrade::POLL, link, || launcher.close())? {
+    match upgrade::until_quit_or_replaced(&quitting, upgrade::POLL, link, || launchers.close())? {
         None => Ok(()),
         Some(exe) => Err(restart(&connection, &exe)),
+    }
+}
+
+/// Refreshes the icon and menu of the tray `handle` shows whenever a recording starts or ends,
+/// until the tray service is gone.
+fn follow_recording(launchers: &Launchers, handle: &ksni::blocking::Handle<Tray>) {
+    let mut recording = false;
+    loop {
+        std::thread::sleep(RECORDING_POLL);
+        let now = launchers.recordings.busy();
+        if now != recording {
+            recording = now;
+            if handle.update(|_| ()).is_none() {
+                return;
+            }
+        }
     }
 }
 
@@ -383,10 +495,10 @@ mod tests {
     use anyhow::anyhow;
 
     use super::*;
-    use crate::test_support::{fake_pv_scatto, scratch};
+    use crate::test_support::{fake_pv_scatto, scratch, wait_for_args, wait_until};
 
-    fn recording_launcher(dir: &Path) -> Result<Arc<Launcher>> {
-        Ok(Arc::new(Launcher::new(fake_pv_scatto(dir)?)))
+    fn recording_launcher(dir: &Path) -> Result<Arc<Launchers>> {
+        Ok(Arc::new(Launchers::new(fake_pv_scatto(dir)?)))
     }
 
     /// One line per menu entry: `-` for a separator, `~` before a greyed-out entry, a submenu's
@@ -416,10 +528,10 @@ mod tests {
             .collect()
     }
 
-    fn tray(launcher: &Arc<Launcher>, dir: &Path) -> Tray {
+    fn tray(launcher: &Arc<Launchers>, dir: &Path) -> Tray {
         let (quit, _quitting) = channel();
         Tray {
-            launcher: Arc::clone(launcher),
+            launchers: Arc::clone(launcher),
             exe: dir.join("fake_pv_scatto"),
             folder: dir.to_owned(),
             quit,
@@ -449,22 +561,73 @@ mod tests {
             "Capture a scrolling window from here".to_owned(),
             format!("Capture a fixed-size region > {fixed}"),
             "Repeat the last capture".to_owned(),
-            "~Record the screen (planned)".to_owned(),
+            "Record the screen > Record a region | Record a window | Record the active monitor"
+                .to_owned(),
             "Screen tools > Pick a screen colour | Measure on the screen | Magnify the screen \
              | Pin an image to the screen... | Capture history"
                 .to_owned(),
             "-".to_owned(),
             "Delay > No delay, 3 seconds, 5 seconds*, 10 seconds".to_owned(),
-            "Settings > After capture: open the editor*, After capture: save and copy | - \
-             | Region: capture on release*, Region: adjust before capture | - \
-             | Guide lines: lightness*, Guide lines: hue"
-                .to_owned(),
+            format!("Settings > {SETTINGS_DEFAULT}"),
             "Open an image in the editor...".to_owned(),
             "Open the screenshot folder".to_owned(),
             "-".to_owned(),
             "Quit".to_owned(),
         ];
         assert_eq!(describe(&ksni::Tray::menu(&tray)), want);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// The Settings submenu with the default settings.
+    const SETTINGS_DEFAULT: &str = "After capture: open the editor*, After capture: save and copy \
+        | - | Region: capture on release*, Region: adjust before capture | - \
+        | Guide lines: lightness*, Guide lines: hue | - \
+        | Recording: 10 frames a second, Recording: 15 frames a second, \
+        Recording: 24 frames a second, Recording: 30 frames a second*, \
+        Recording: 60 frames a second | - \
+        | Recording: AV1, the smallest files*, Recording: H.264, plays everywhere | - \
+        | Recording: highlight the pointer and clicks*, Recording: plain pointer";
+
+    #[test]
+    fn a_running_recording_turns_the_icon_red_and_the_menu_stops_it() -> Result<()> {
+        let dir = scratch("tray-recording")?;
+        std::fs::create_dir_all(&dir)?;
+        let launchers = recording_launcher(&dir)?;
+        let mut tray = tray(&launchers, &dir);
+        let menu = ksni::Tray::menu(&tray);
+        let Some(MenuItem::Submenu(record)) = menu.get(9) else {
+            return Err(anyhow!("no record submenu"));
+        };
+        let Some(MenuItem::Standard(window)) = record.submenu.get(1) else {
+            return Err(anyhow!("no window recording entry"));
+        };
+        (window.activate)(&mut tray, None);
+        wait_for_args(&dir, "record-window\n");
+        assert_eq!(ksni::Tray::icon_name(&tray), "media-record");
+        assert_eq!(ksni::Tray::title(&tray), "pv_scatto: recording");
+        let MenuItem::Submenu(running) = tray.record_menu() else {
+            return Err(anyhow!("the recording menu is not a submenu"));
+        };
+        assert_eq!(running.label, "Recording");
+        assert_eq!(
+            describe(&running.submenu),
+            [
+                "Stop and save the recording",
+                "Pause or resume the recording"
+            ]
+        );
+        let [MenuItem::Standard(stop), MenuItem::Standard(pause)] = &running.submenu[..] else {
+            return Err(anyhow!("not two entries"));
+        };
+        (pause.activate)(&mut tray, None);
+        (stop.activate)(&mut tray, None);
+        assert!(wait_until(|| !launchers.recordings.busy()));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("args"))?,
+            "record-window\ngot pause\ngot stop\n"
+        );
+        assert_eq!(ksni::Tray::icon_name(&tray), "pv_scatto-symbolic");
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
@@ -483,12 +646,7 @@ mod tests {
             return Err(anyhow!("no second fixed size"));
         };
         (item.activate)(&mut tray, None);
-        for _ in 0..500 {
-            if !launcher.busy() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        assert!(wait_until(|| !launcher.captures.busy()));
         let recorded = std::fs::read_to_string(dir.join("args"))?;
         assert_eq!(recorded, "fixed 800 600\n");
         std::fs::remove_dir_all(&dir)?;
@@ -510,25 +668,14 @@ mod tests {
             return Err(anyhow!("no ruler entry"));
         };
         (item.activate)(&mut tray, None);
-        for _ in 0..500 {
-            if !launcher.busy() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        assert!(wait_until(|| !launcher.captures.busy()));
         assert_eq!(std::fs::read_to_string(dir.join("args"))?, "ruler\n");
         std::fs::remove_file(dir.join("args"))?;
         let Some(MenuItem::Standard(history)) = tools.submenu.get(4) else {
             return Err(anyhow!("no history entry"));
         };
         (history.activate)(&mut tray, None);
-        for _ in 0..500 {
-            if std::fs::read_to_string(dir.join("args")).is_ok_and(|args| args.ends_with('\n')) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(std::fs::read_to_string(dir.join("args"))?, "history\n");
+        wait_for_args(&dir, "history\n");
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
@@ -543,12 +690,7 @@ mod tests {
         assert_eq!(ksni::Tray::title(&tray), "pv_scatto");
         assert_eq!(ksni::Tray::icon_name(&tray), "pv_scatto-symbolic");
         ksni::Tray::activate(&mut tray, 0, 0, None);
-        for _ in 0..500 {
-            if !launcher.busy() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        assert!(wait_until(|| !launcher.captures.busy()));
         assert_eq!(std::fs::read_to_string(dir.join("args"))?, "region\n");
         std::fs::remove_dir_all(&dir)?;
         Ok(())
@@ -589,20 +731,32 @@ mod tests {
         let dir = scratch("tray-settings")?;
         std::fs::create_dir_all(&dir)?;
         let mut tray = tray(&recording_launcher(&dir)?, &dir);
-        let [after, region, guides] = <[_; 3]>::try_from(settings_groups(&tray)?)
-            .map_err(|_| anyhow!("the settings menu holds not three radio groups"))?;
+        let [after, region, guides, fps, codec, highlight] =
+            <[_; 6]>::try_from(settings_groups(&tray)?)
+                .map_err(|_| anyhow!("the settings menu holds not six radio groups"))?;
         (after.select)(&mut tray, 1, None);
         (region.select)(&mut tray, 1, None);
         (guides.select)(&mut tray, 1, None);
+        (fps.select)(&mut tray, 1, None);
+        (codec.select)(&mut tray, 1, None);
+        (highlight.select)(&mut tray, 1, None);
         let saved = settings::load(&tray.settings_file)?;
         assert_eq!((saved.region, saved.guides), (OnRelease::Adjust, Tint::Hue));
         assert_eq!(saved.after_capture, AfterCapture::Save);
+        assert_eq!(saved.record_fps, 15);
+        assert_eq!(saved.record_codec, Codec::H264);
+        assert!(!saved.record_highlight);
         assert_eq!(
             describe(&[tray.settings_menu()]),
             [
                 "Settings > After capture: open the editor, After capture: save and copy* | - \
               | Region: capture on release, Region: adjust before capture* | - \
-              | Guide lines: lightness, Guide lines: hue*"
+              | Guide lines: lightness, Guide lines: hue* | - \
+              | Recording: 10 frames a second, Recording: 15 frames a second*, \
+              Recording: 24 frames a second, Recording: 30 frames a second, \
+              Recording: 60 frames a second | - \
+              | Recording: AV1, the smallest files, Recording: H.264, plays everywhere* | - \
+              | Recording: highlight the pointer and clicks, Recording: plain pointer*"
             ]
         );
         (region.select)(&mut tray, 0, None);
@@ -625,6 +779,7 @@ mod tests {
             guides: Tint::Hue,
             after_capture: AfterCapture::Save,
             scroll_max_height: 4000,
+            ..Settings::default()
         };
         settings::save(&file, mine)?;
         assert_eq!(Tray::read_settings(&file), Some(mine));

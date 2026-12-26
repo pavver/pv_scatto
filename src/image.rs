@@ -100,6 +100,44 @@ impl RgbImage {
         RgbImage::new(rect.size(), rgb)
     }
 
+    /// Lays `patch` over this image with its top-left corner at `at`. Fails when the patch
+    /// reaches outside the image.
+    pub fn paste(&mut self, at: Pixel, patch: &RgbImage) -> Result<()> {
+        let size = patch.size();
+        let fits = u64::from(at.x) + u64::from(size.width()) <= u64::from(self.size.width())
+            && u64::from(at.y) + u64::from(size.height()) <= u64::from(self.size.height());
+        ensure!(
+            fits,
+            "a {}x{} patch at {at:?} reaches outside the {}x{} image",
+            size.width(),
+            size.height(),
+            self.size.width(),
+            self.size.height()
+        );
+        let row = 3 * size.width() as usize;
+        for (y, source) in patch.rgb.chunks_exact(row).enumerate() {
+            let start = self.offset(at.x, at.y + y as u32);
+            self.rgb[start..start + row].copy_from_slice(source);
+        }
+        Ok(())
+    }
+
+    /// This image laid into an image of `size` from the top-left corner: cut where it is
+    /// bigger, black where it is smaller, as a window that changed size fits its video.
+    pub fn fitted(self, size: Size) -> Result<RgbImage> {
+        if self.size == size {
+            return Ok(self);
+        }
+        let mut canvas = RgbImage::new(size, vec![0; 3 * size.area()])?;
+        let kept = Size::new(
+            self.size.width().min(size.width()),
+            self.size.height().min(size.height()),
+        )
+        .ok_or_else(|| anyhow!("an image has no pixels"))?;
+        canvas.paste(Pixel { x: 0, y: 0 }, &self.crop(PixelRect::covering(kept))?)?;
+        Ok(canvas)
+    }
+
     /// The index of the first byte of pixel (`x`, `y`).
     fn offset(&self, x: u32, y: u32) -> usize {
         3 * (y as usize * self.size.width() as usize + x as usize)
@@ -179,6 +217,29 @@ mod tests {
         assert_eq!(image.shrunk(4)?, image);
         let tall = RgbImage::new(size(1, 9), vec![9; 27])?;
         assert_eq!(tall.shrunk(3)?.size(), size(1, 3));
+        Ok(())
+    }
+
+    #[test]
+    fn paste_lays_an_image_over_this_one() -> Result<()> {
+        let mut image = counting();
+        let patch = RgbImage::new(size(2, 1), vec![9; 6])?;
+        image.paste(px(2, 2), &patch)?;
+        assert_eq!(image.pixel(px(2, 2)), Some([9, 9, 9]));
+        assert_eq!(image.pixel(px(3, 2)), Some([9, 9, 9]));
+        assert_eq!(image.pixel(px(1, 2)), Some([1, 2, 21]));
+        assert_eq!(image.pixel(px(3, 1)), Some([3, 1, 13]));
+        assert!(image.paste(px(3, 2), &patch).is_err(), "it reaches outside");
+        Ok(())
+    }
+
+    #[test]
+    fn fitting_cuts_what_is_too_big_and_fills_the_rest_with_black() -> Result<()> {
+        let fitted = counting().fitted(size(3, 4))?;
+        assert_eq!(fitted.size(), size(3, 4));
+        assert_eq!(fitted.pixel(px(2, 2)), Some([2, 2, 22]));
+        assert_eq!(fitted.pixel(px(0, 3)), Some([0, 0, 0]));
+        assert_eq!(counting().fitted(size(4, 3))?, counting());
         Ok(())
     }
 }

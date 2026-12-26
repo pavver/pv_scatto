@@ -5,7 +5,7 @@ Owns the capture backend, the selection overlay, the editor window and the outpu
 Not here: the Operator Design System components (a git dependency) and the feature plan (`docs/`).
 
 - `assets/` - the app icon: full-colour and symbolic SVGs, and the tray's fallback PNG renders
-- `docs/` - the roadmap and the findings of the prototype
+- `docs/` - the roadmap, the findings of the prototype and of the screen recorder
 - `examples/` - dev-only tools run by hand against a live session
 - `packaging/` - the desktop entry, the Arch Linux PKGBUILD and its install scriptlet
 - `scripts/` - developer scripts: build and install the local pacman package

@@ -87,9 +87,30 @@ fn opaque(pixel: &[u8]) -> [u8; 3] {
 
 /// `~/Pictures/pv_scatto`, following `XDG_PICTURES_DIR`.
 pub fn screenshot_dir() -> Result<PathBuf> {
-    let pictures = dirs::picture_dir()
-        .ok_or_else(|| anyhow!("no Pictures folder: neither XDG_PICTURES_DIR nor HOME is set"))?;
-    Ok(pictures.join(FOLDER))
+    app_folder(dirs::picture_dir(), "Pictures")
+}
+
+/// `~/Videos/pv_scatto`, following `XDG_VIDEOS_DIR` when the user folders name one, where
+/// recordings go.
+pub fn video_dir() -> Result<PathBuf> {
+    app_folder(videos(dirs::video_dir(), dirs::home_dir()), "Videos")
+}
+
+/// The Videos folder: the `xdg` one, or else `Videos` in `home`, as the user folders name none
+/// until a desktop creates them.
+fn videos(xdg: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    xdg.or_else(|| home.map(|home| home.join("Videos")))
+}
+
+/// The pv_scatto folder in the user folder `folder`, which the XDG variable for `name` sets.
+fn app_folder(folder: Option<PathBuf>, name: &str) -> Result<PathBuf> {
+    let folder = folder.ok_or_else(|| {
+        anyhow!(
+            "no {name} folder: neither XDG_{}_DIR nor HOME is set",
+            name.to_uppercase()
+        )
+    })?;
+    Ok(folder.join(FOLDER))
 }
 
 /// The time part of a file name: `YYYY-MM-DD_HH-MM-SS`.
@@ -128,6 +149,14 @@ pub fn save_new(dir: &Path, stamp: &str, extension: &str, png: &[u8]) -> Result<
         return Err(error.context(format!("cannot write {}", path.display())));
     }
     Ok(path)
+}
+
+/// Creates an empty file in `dir` (created when missing) under the first free name for `stamp`
+/// with `extension`, for a writer that fills it later, such as the video encoder; returns its
+/// path.
+pub fn claim(dir: &Path, stamp: &str, extension: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    create_free(dir, stamp, extension).map(|(path, _)| path)
 }
 
 /// Writes `contents` to `file` whole, creating its folder: a crash leaves the old file or the
@@ -242,6 +271,29 @@ mod tests {
             file_name("2026-01-02_03-04-05", 1, PROJECT),
             "pv_scatto_2026-01-02_03-04-05_1.pvs.png"
         );
+    }
+
+    #[test]
+    fn a_claimed_name_is_an_empty_file_and_the_next_claim_takes_another() -> Result<()> {
+        let dir = scratch("save-claim")?;
+        let first = claim(&dir, "2026-12-26_10-00-00", "mp4")?;
+        let second = claim(&dir, "2026-12-26_10-00-00", "mp4")?;
+        assert_eq!(first, dir.join("pv_scatto_2026-12-26_10-00-00.mp4"));
+        assert_eq!(second, dir.join("pv_scatto_2026-12-26_10-00-00_1.mp4"));
+        assert_eq!(std::fs::read(&first)?.len(), 0);
+        assert!(video_dir()?.ends_with("pv_scatto"));
+        let home = || Some(PathBuf::from("/home/u"));
+        let xdg = Some(PathBuf::from("/data/Films"));
+        assert_eq!(videos(xdg.clone(), home()), xdg);
+        assert_eq!(videos(None, home()), Some(PathBuf::from("/home/u/Videos")));
+        assert_eq!(videos(None, None), None);
+        let none = app_folder(None, "Videos").err().map(|e| e.to_string());
+        assert_eq!(
+            none.as_deref(),
+            Some("no Videos folder: neither XDG_VIDEOS_DIR nor HOME is set")
+        );
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 
     #[test]

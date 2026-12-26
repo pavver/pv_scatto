@@ -8,11 +8,10 @@ use super::look::Look;
 use super::tool::Tool;
 use crate::editor::annotation::{Annotation, Kind, Text};
 use crate::editor::document::{Document, Edit, ObjectId};
-use crate::editor::effects::pixels_of;
+use crate::editor::effects::pixel_rect_of;
 use crate::editor::fonts::Fonts;
 use crate::editor::select::{grip_on, object_at};
 use crate::editor::shape::{Grip, handles, reshaped, translated};
-use crate::geometry::{Pixel, PixelRect, Size};
 
 /// A drag in progress, in image pixels.
 #[derive(Clone, Debug, PartialEq)]
@@ -138,7 +137,7 @@ impl Gesture {
     /// The edit the gesture ends in, if it changed anything.
     pub fn finish(&self, document: &Document, look: &Look) -> Option<Edit> {
         match self.preview(document, look)? {
-            Preview::Crop(rect) => crop_of(rect, document.base().size()).map(Edit::Crop),
+            Preview::Crop(rect) => pixel_rect_of(rect, document.base().size()).map(Edit::Crop),
             Preview::Object(None, object) => Some(Edit::Add(object)),
             Preview::Object(Some(id), object) => {
                 let unchanged = document.object(id).map(|o| &o.annotation) == Some(&object);
@@ -164,19 +163,6 @@ fn held(object: &Annotation, grip: Grip, by: Vec2) -> Annotation {
         kind: reshaped(&object.kind, grip, at + by),
         opacity: object.opacity,
     }
-}
-
-/// The whole pixels of `size` that `rect` covers at least partly; none when it covers none.
-fn crop_of(rect: Rect, size: Size) -> Option<PixelRect> {
-    let (left, top, right, bottom) = pixels_of(rect, size.width(), size.height())?;
-    let corner = |x: usize, y: usize| Pixel {
-        x: x as u32,
-        y: y as u32,
-    };
-    Some(PixelRect::spanning(
-        corner(left, top),
-        corner(right - 1, bottom - 1),
-    ))
 }
 
 /// A text being typed: a new one, or the text `id` of the document.
@@ -381,15 +367,15 @@ mod tests {
     fn a_crop_outside_the_image_does_nothing() {
         let size = counting().size();
         assert_eq!(
-            crop_of(Rect::from_min_max(pos2(5.0, 0.0), pos2(9.0, 2.0)), size),
+            pixel_rect_of(Rect::from_min_max(pos2(5.0, 0.0), pos2(9.0, 2.0)), size),
             None
         );
         assert_eq!(
-            crop_of(Rect::from_min_max(pos2(1.2, 1.2), pos2(1.4, 1.4)), size),
+            pixel_rect_of(Rect::from_min_max(pos2(1.2, 1.2), pos2(1.4, 1.4)), size),
             Some(rect((1, 1), (1, 1)))
         );
         assert_eq!(
-            crop_of(Rect::from_min_max(pos2(1.0, 1.0), pos2(1.0, 3.0)), size),
+            pixel_rect_of(Rect::from_min_max(pos2(1.0, 1.0), pos2(1.0, 3.0)), size),
             None
         );
     }

@@ -11,9 +11,9 @@ use pv_scatto::editor_window::{self, session::Opened, session::Outputs};
 use pv_scatto::export::{Delivered, Export};
 use pv_scatto::geometry::Size;
 use pv_scatto::launcher::show_failure;
-use pv_scatto::mode::{Mode, Scroll, Tool, Whole};
+use pv_scatto::mode::{Mode, Record, Scroll, Tool, Whole};
 use pv_scatto::overlay::Outcome;
-use pv_scatto::{capture, clipboard, handoff, install, save, settings, tools, tray};
+use pv_scatto::{capture, clipboard, handoff, install, record, save, settings, tools, tray};
 
 #[derive(Parser)]
 #[command(
@@ -45,6 +45,8 @@ enum Command {
     Capture(Capture),
     #[command(flatten)]
     Tool(Tool),
+    #[command(flatten)]
+    Record(Recording),
     /// Open a PNG image or a pv_scatto project (.pvs.png) in the editor; `-` reads a PNG from
     /// stdin, as a capture hands it over.
     Edit {
@@ -99,6 +101,32 @@ enum Capture {
     Repeat(Delay),
 }
 
+/// A screen recording: it runs until a line on stdin stops it (Enter in a terminal, or the
+/// recording hotkey again from the tray); a line `pause` pauses or resumes it.
+#[derive(Subcommand, Debug, PartialEq, Eq)]
+enum Recording {
+    /// Freeze the active monitor, select a rectangle and record it.
+    #[command(name = "record-region")]
+    Region(Delay),
+    /// Click a window and record it.
+    #[command(name = "record-window")]
+    Window(Delay),
+    /// Record the active monitor.
+    #[command(name = "record-screen")]
+    Screen(Delay),
+}
+
+impl Recording {
+    /// The source and delay this command asks for.
+    fn source(&self) -> (Record, u32) {
+        match *self {
+            Self::Region(Delay { delay }) => (Record::Region, delay),
+            Self::Window(Delay { delay }) => (Record::Window, delay),
+            Self::Screen(Delay { delay }) => (Record::Screen, delay),
+        }
+    }
+}
+
 impl Capture {
     /// The mode and delay this command asks for.
     fn mode(&self) -> Result<(Mode, u32)> {
@@ -145,6 +173,10 @@ fn run(command: Command) -> Result<()> {
         Command::History => tools::history::run(save::screenshot_dir()?, exe()?),
         Command::Install => install_entries(),
         Command::Tool(tool) => tools::run(tool, &exe()?, &settings::settings_file()?),
+        Command::Record(recording) => {
+            let (source, delay) = recording.source();
+            record::run(source, delay, &settings::settings_file()?)
+        }
         Command::ServeClipboard { text } => clipboard::serve_from_stdin(match text {
             true => clipboard::Kind::Text,
             false => clipboard::Kind::Png,
@@ -272,6 +304,17 @@ mod tests {
             parse(&["region"])?,
             Some(Command::Capture(Capture::Region(Delay { delay: 0 })))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn every_recording_parses_back_from_its_own_word() -> Result<()> {
+        for source in Record::ALL {
+            let Some(Command::Record(recording)) = parse(&[source.word(), "--delay", "2"])? else {
+                return Err(anyhow!("{} is no recording", source.word()));
+            };
+            assert_eq!(recording.source(), (source, 2));
+        }
         Ok(())
     }
 

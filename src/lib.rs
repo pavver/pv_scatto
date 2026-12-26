@@ -20,6 +20,7 @@ pub mod notify;
 pub mod overlay;
 pub mod pixel;
 pub mod portal;
+pub mod record;
 pub mod save;
 pub mod scroll;
 pub mod settings;

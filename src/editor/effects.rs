@@ -3,6 +3,8 @@
 use emath::Rect;
 use tiny_skia::Pixmap;
 
+use crate::geometry::{Pixel, PixelRect, Size};
+
 /// Bytes per pixel of a pixmap.
 const RGBA: usize = 4;
 /// How many box blurs stand in for one gaussian blur.
@@ -22,6 +24,20 @@ pub fn pixels_of(rect: Rect, width: u32, height: u32) -> Option<(usize, usize, u
         clip(rect.max.y.ceil(), height),
     );
     (left < right && top < bottom).then_some((left, top, right, bottom))
+}
+
+/// The whole pixels of an image of `size` that `rect` covers at least partly; none when it
+/// covers none.
+pub fn pixel_rect_of(rect: Rect, size: Size) -> Option<PixelRect> {
+    let (left, top, right, bottom) = pixels_of(rect, size.width(), size.height())?;
+    let corner = |x: usize, y: usize| Pixel {
+        x: x as u32,
+        y: y as u32,
+    };
+    Some(PixelRect::spanning(
+        corner(left, top),
+        corner(right - 1, bottom - 1),
+    ))
 }
 
 /// Turns the pixels under `rect` into squares `block` pixels wide of their average colour. The

@@ -1,5 +1,6 @@
 //! The selection overlay: a borderless fullscreen window showing the frozen screen at 1:1, where
-//! the user selects a rectangle; a confirmed selection is delivered before the window closes.
+//! the user selects a rectangle; a confirmed selection is delivered before the window closes:
+//! exported for a capture, or only handed back to choose what a recording shows.
 
 pub mod frozen;
 pub mod guides;
@@ -27,26 +28,42 @@ use guides::Tint;
 use selection::{Start, Step};
 use view::Overlay;
 
-/// How a capture ended.
+/// How a selection ended; `T` says where the selection went.
 #[derive(Debug)]
-pub enum Outcome {
+pub enum Outcome<T = Delivered> {
     /// The `area` of the image was delivered.
     Taken {
         area: PixelRect,
-        delivered: Delivered,
+        delivered: T,
     },
     Cancelled,
 }
 
-/// The single result the window leaves behind for [`run`].
-type Slot = Rc<RefCell<Option<Result<Outcome>>>>;
+/// The single result the window leaves behind for [`select`].
+type Slot<T> = Rc<RefCell<Option<Result<Outcome<T>>>>>;
+
+/// What takes a confirmed selection of the image; a failure keeps the overlay open.
+type Deliver<T> = Box<dyn FnMut(&RgbImage, PixelRect) -> Result<T>>;
 
 /// Shows the overlay over `image`, its selection starting as `start`, until the user confirms or
 /// cancels; `export` delivers a confirmed selection. A cancel after a failed delivery returns
 /// that failure.
-pub fn run(image: RgbImage, start: Start, tint: Tint, export: Export) -> Result<Outcome> {
-    let slot: Slot = Rc::default();
-    let app = App::new(image, start, tint, export, Rc::clone(&slot));
+pub fn run(image: RgbImage, start: Start, tint: Tint, mut export: Export) -> Result<Outcome> {
+    select(image, start, tint, move |image, rect| {
+        export.deliver(image, rect)
+    })
+}
+
+/// Shows the overlay over `image` like [`run`]; `deliver` takes a confirmed selection, and the
+/// outcome holds what it gave back.
+pub fn select<T: 'static>(
+    image: RgbImage,
+    start: Start,
+    tint: Tint,
+    deliver: impl FnMut(&RgbImage, PixelRect) -> Result<T> + 'static,
+) -> Result<Outcome<T>> {
+    let slot: Slot<T> = Rc::default();
+    let app = App::new(image, start, tint, Box::new(deliver), Rc::clone(&slot));
     open_fullscreen(app, "the overlay")?;
     take_result(&slot)
 }
@@ -70,24 +87,24 @@ fn native_options() -> eframe::NativeOptions {
 }
 
 /// The result the window left behind.
-fn take_result(slot: &Slot) -> Result<Outcome> {
+fn take_result<T>(slot: &Slot<T>) -> Result<Outcome<T>> {
     slot.take()
         .ok_or_else(|| anyhow!("the overlay window closed without a result"))?
 }
 
-struct App {
+struct App<T> {
     overlay: Overlay,
-    export: Export,
+    deliver: Deliver<T>,
     /// The last delivery failure, reported when the user gives up.
     failure: Option<anyhow::Error>,
-    slot: Slot,
+    slot: Slot<T>,
 }
 
-impl App {
-    fn new(image: RgbImage, start: Start, tint: Tint, export: Export, slot: Slot) -> Self {
+impl<T> App<T> {
+    fn new(image: RgbImage, start: Start, tint: Tint, deliver: Deliver<T>, slot: Slot<T>) -> Self {
         Self {
             overlay: Overlay::new(image, start, tint),
-            export,
+            deliver,
             failure: None,
             slot,
         }
@@ -107,7 +124,7 @@ impl App {
 
     /// Delivers the selection and closes, or shows the failure and stays open.
     fn confirm(&mut self, ctx: &egui::Context, rect: PixelRect) {
-        match self.export.deliver(self.overlay.image(), rect) {
+        match (self.deliver)(self.overlay.image(), rect) {
             Ok(delivered) => {
                 let outcome = Outcome::Taken {
                     area: rect,
@@ -122,13 +139,13 @@ impl App {
         }
     }
 
-    fn finish(&mut self, ctx: &egui::Context, result: Result<Outcome>) {
+    fn finish(&mut self, ctx: &egui::Context, result: Result<Outcome<T>>) {
         self.slot.replace(Some(result));
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
     /// The result of giving up: the last failure, or a plain cancel.
-    fn given_up(&mut self) -> Result<Outcome> {
+    fn given_up(&mut self) -> Result<Outcome<T>> {
         self.failure.take().map_or(Ok(Outcome::Cancelled), Err)
     }
 
@@ -141,7 +158,7 @@ impl App {
     }
 }
 
-impl eframe::App for App {
+impl<T> eframe::App for App<T> {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let step = self.overlay.show(ui);
         self.after(&ui.ctx().clone(), step);
@@ -159,16 +176,16 @@ mod app_tests {
     use crate::test_support::{Stub, rect, scratch, scratch_path, size, stub_server};
 
     /// An app over a 4x4 image saving into the scratch folder `dir`, and its result slot.
-    fn app(server: Stub, dir: &str) -> Result<(App, Slot)> {
+    fn app(server: Stub, dir: &str) -> Result<(App<Delivered>, Slot<Delivered>)> {
         let image = RgbImage::new(size(4, 4), vec![7; 48])?;
-        let export = Export::new(scratch(dir)?, stub_server(server)?);
-        let slot: Slot = Rc::default();
+        let mut export = Export::new(scratch(dir)?, stub_server(server)?);
+        let slot: Slot<Delivered> = Rc::default();
         Ok((
             App::new(
                 image,
                 Start::Draw(OnRelease::Adjust),
                 Tint::default(),
-                export,
+                Box::new(move |image, rect| export.deliver(image, rect)),
                 Rc::clone(&slot),
             ),
             slot,
@@ -246,7 +263,25 @@ mod app_tests {
     }
 
     #[test]
+    fn a_selection_only_handed_back_ends_with_its_area() -> Result<()> {
+        let image = RgbImage::new(size(4, 4), vec![7; 48])?;
+        let slot: Slot<()> = Rc::default();
+        let start = Start::Draw(OnRelease::Adjust);
+        let deliver: Deliver<()> = Box::new(|_, _| Ok(()));
+        let mut app = App::new(image, start, Tint::default(), deliver, Rc::clone(&slot));
+        app.after(
+            &egui::Context::default(),
+            Step::Confirm(rect((1, 1), (2, 3))),
+        );
+        let Outcome::Taken { area, .. } = take_result(&slot)? else {
+            return Err(anyhow!("not taken"));
+        };
+        assert_eq!(area, rect((1, 1), (2, 3)));
+        Ok(())
+    }
+
+    #[test]
     fn no_result_is_an_error() {
-        assert!(take_result(&Slot::default()).is_err());
+        assert!(take_result(&Slot::<Delivered>::default()).is_err());
     }
 }

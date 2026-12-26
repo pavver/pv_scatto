@@ -9,9 +9,13 @@
 //! * `after_capture`: `editor` opens every capture in the editor window, `save` saves it to the
 //!   screenshot folder and copies it to the clipboard at once;
 //! * `scroll_max_height`: the most rows of pixels a scrolling capture takes, from
-//!   [`MIN_SCROLL_HEIGHT`] to [`MAX_SCROLL_HEIGHT`], so an endless feed does not run away.
+//!   [`MIN_SCROLL_HEIGHT`] to [`MAX_SCROLL_HEIGHT`], so an endless feed does not run away;
+//! * `record_fps`: the frame rate of a screen recording, from 1 to [`MAX_RECORD_FPS`];
+//! * `record_codec`: `av1` for the smallest videos, `h264` for videos that play everywhere;
+//! * `record_highlight`: `on` draws a halo around the pointer and rings at clicks in a recording.
 //!
-//! A missing file or key means the default: the first word of each, and [`SCROLL_HEIGHT`] rows.
+//! A missing file or key means the default: the first word of each, [`SCROLL_HEIGHT`] rows and
+//! [`RECORD_FPS`] frames a second.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +24,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::export::AfterCapture;
 use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
+use crate::record::encoder::Codec;
 use crate::save::{read_if_present, replace};
 
 /// The default height limit of a scrolling capture, in rows of pixels.
@@ -28,6 +33,11 @@ pub const SCROLL_HEIGHT: u32 = 30_000;
 pub const MIN_SCROLL_HEIGHT: u32 = 100;
 /// The highest height limit a user can set: about a gigabyte at 4K width.
 pub const MAX_SCROLL_HEIGHT: u32 = 100_000;
+
+/// The default frame rate of a recording.
+pub const RECORD_FPS: u32 = 30;
+/// The highest frame rate a user can set: KWin hands over a 1080p frame in about 27 ms.
+pub const MAX_RECORD_FPS: u32 = 60;
 
 /// Every setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +50,11 @@ pub struct Settings {
     pub after_capture: AfterCapture,
     /// The most rows a scrolling capture takes.
     pub scroll_max_height: u32,
+    /// Frames a second of a recording.
+    pub record_fps: u32,
+    pub record_codec: Codec,
+    /// Whether a recording shows a halo around the pointer and rings at clicks.
+    pub record_highlight: bool,
 }
 
 impl Default for Settings {
@@ -49,6 +64,9 @@ impl Default for Settings {
             guides: Tint::default(),
             after_capture: AfterCapture::default(),
             scroll_max_height: SCROLL_HEIGHT,
+            record_fps: RECORD_FPS,
+            record_codec: Codec::default(),
+            record_highlight: true,
         }
     }
 }
@@ -69,6 +87,22 @@ fn guides_word(tint: Tint) -> &'static str {
     }
 }
 
+/// The word of a codec in the file.
+fn codec_word(codec: Codec) -> &'static str {
+    match codec {
+        Codec::Av1 => "av1",
+        Codec::H264 => "h264",
+    }
+}
+
+/// The word of a switch in the file.
+fn switch_word(on: bool) -> &'static str {
+    match on {
+        true => "on",
+        false => "off",
+    }
+}
+
 /// The word of a region choice in the file.
 fn region_word(choice: OnRelease) -> &'static str {
     match choice {
@@ -82,11 +116,15 @@ impl Settings {
     fn to_text(self) -> String {
         format!(
             "# pv_scatto settings\nregion = {}\nguides = {}\nafter_capture = {}\n\
-             scroll_max_height = {}\n",
+             scroll_max_height = {}\nrecord_fps = {}\nrecord_codec = {}\n\
+             record_highlight = {}\n",
             region_word(self.region),
             guides_word(self.guides),
             after_word(self.after_capture),
-            self.scroll_max_height
+            self.scroll_max_height,
+            self.record_fps,
+            codec_word(self.record_codec),
+            switch_word(self.record_highlight)
         )
     }
 
@@ -106,6 +144,9 @@ impl Settings {
                 ("guides", value) => settings.guides = guides(value)?,
                 ("after_capture", value) => settings.after_capture = after(value)?,
                 ("scroll_max_height", value) => settings.scroll_max_height = height(value)?,
+                ("record_fps", value) => settings.record_fps = fps(value)?,
+                ("record_codec", value) => settings.record_codec = codec(value)?,
+                ("record_highlight", value) => settings.record_highlight = highlight(value)?,
                 (key, _) => bail!("unknown setting `{key}` on line {}", number + 1),
             }
         }
@@ -150,6 +191,35 @@ fn height(word: &str) -> Result<u32> {
         })
 }
 
+/// The recording frame rate `word` stands for.
+fn fps(word: &str) -> Result<u32> {
+    word.parse()
+        .ok()
+        .filter(|fps| (1..=MAX_RECORD_FPS).contains(fps))
+        .ok_or_else(|| {
+            anyhow!(
+                "`record_fps` is a number of frames a second from 1 to {MAX_RECORD_FPS}, \
+                 not `{word}`"
+            )
+        })
+}
+
+/// The codec `word` stands for.
+fn codec(word: &str) -> Result<Codec> {
+    [Codec::Av1, Codec::H264]
+        .into_iter()
+        .find(|&codec| codec_word(codec) == word)
+        .ok_or_else(|| anyhow!("`record_codec` is `av1` or `h264`, not `{word}`"))
+}
+
+/// The highlight switch `word` stands for.
+fn highlight(word: &str) -> Result<bool> {
+    [true, false]
+        .into_iter()
+        .find(|&on| switch_word(on) == word)
+        .ok_or_else(|| anyhow!("`record_highlight` is `on` or `off`, not `{word}`"))
+}
+
 /// The settings file in the XDG config folder.
 pub fn settings_file() -> Result<PathBuf> {
     let dir = dirs::config_dir().context("cannot find the XDG config folder")?;
@@ -189,6 +259,9 @@ mod tests {
         assert_eq!(Settings::default().guides, Tint::Lightness);
         assert_eq!(Settings::default().after_capture, AfterCapture::Editor);
         assert_eq!(Settings::default().scroll_max_height, 30_000);
+        assert_eq!(Settings::default().record_fps, 30);
+        assert_eq!(Settings::default().record_codec, Codec::Av1);
+        assert!(Settings::default().record_highlight);
         assert_eq!(Settings::parse("").ok(), Some(Settings::default()));
     }
 
@@ -206,13 +279,20 @@ mod tests {
             scroll_max_height: 5000,
             ..Settings::default()
         };
-        for settings in [Settings::default(), adjust(), hue, save, short] {
+        let video = Settings {
+            record_fps: 15,
+            record_codec: Codec::H264,
+            record_highlight: false,
+            ..Settings::default()
+        };
+        for settings in [Settings::default(), adjust(), hue, save, short, video] {
             assert_eq!(Settings::parse(&settings.to_text())?, settings);
         }
         assert_eq!(
             hue.to_text(),
             "# pv_scatto settings\nregion = adjust\nguides = hue\nafter_capture = editor\n\
-             scroll_max_height = 30000\n"
+             scroll_max_height = 30000\nrecord_fps = 30\nrecord_codec = av1\n\
+             record_highlight = on\n"
         );
         Ok(())
     }
@@ -258,6 +338,22 @@ mod tests {
                 .map(|s| s.scroll_max_height)
                 .ok(),
             Some(100_000)
+        );
+        for word in ["0", "61", "fast"] {
+            assert_eq!(
+                error(&format!("record_fps = {word}")),
+                Some(format!(
+                    "`record_fps` is a number of frames a second from 1 to 60, not `{word}`"
+                ))
+            );
+        }
+        assert_eq!(
+            error("record_codec = vp9"),
+            Some("`record_codec` is `av1` or `h264`, not `vp9`".to_owned())
+        );
+        assert_eq!(
+            error("record_highlight = yes"),
+            Some("`record_highlight` is `on` or `off`, not `yes`".to_owned())
         );
         assert_eq!(
             error("# a\nzoom = 2"),

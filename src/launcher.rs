@@ -9,7 +9,10 @@
 //! The stop is a kill (std's only signal, SIGKILL): a capture keeps nothing to clean up, since a
 //! saved file is replaced whole and the clipboard is served by its own process. A scrolling
 //! capture is the exception: another scrolling request asks it on its stdin to finish early and
-//! deliver what it has, and starts nothing. A request that
+//! deliver what it has, and starts nothing. A recording runs on a launcher of its own beside the
+//! captures ([`Launchers`]), so a capture taken while recording does not stop it; another
+//! recording request asks it to stop and save, and a pause request asks it to pause or resume.
+//! A request that
 //! reaches the tray also shows that KWin is not picking a window: while it is, its window
 //! selector swallows every key and click before the global shortcuts, and as it has no cancel
 //! call and ignores the caller going away, only Esc, a right click or a click ends it.
@@ -26,10 +29,11 @@ use anyhow::{Context, Result, anyhow};
 use crate::mode::{Mode, Task};
 use crate::notify;
 
-/// The `pv_scatto` arguments of `task`, a capture after `delay` seconds; a tool takes no delay.
+/// The `pv_scatto` arguments of `task`, a capture or recording after `delay` seconds; a tool
+/// takes no delay.
 fn capture_args(task: Task, delay: u32) -> Vec<String> {
     let mut args = task.args();
-    if delay > 0 && matches!(task, Task::Capture(_)) {
+    if delay > 0 && !matches!(task, Task::Tool(_)) {
         args.extend(["--delay".to_owned(), delay.to_string()]);
     }
     args
@@ -50,6 +54,7 @@ fn failure_title(task: Task) -> &'static str {
     match task {
         Task::Capture(_) => "Capture failed",
         Task::Tool(_) => "The screen tool failed",
+        Task::Record(_) => "Recording failed",
     }
 }
 
@@ -60,10 +65,32 @@ pub fn show_failure(what: &str, reason: &str) {
     }
 }
 
-/// Whether `task` takes requests to finish early on its stdin: a scrolling capture does.
-fn finishes_on_request(task: Task) -> bool {
-    matches!(task, Task::Capture(Mode::Scroll(_)))
+/// The tasks that take requests on their stdin; a request for a task of the same family asks the
+/// running one to finish early instead of replacing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Family {
+    Scroll,
+    Record,
 }
+
+/// The family of `task`, when it takes requests on its stdin.
+fn family(task: Task) -> Option<Family> {
+    match task {
+        Task::Capture(Mode::Scroll(_)) => Some(Family::Scroll),
+        Task::Record(_) => Some(Family::Record),
+        Task::Capture(_) | Task::Tool(_) => None,
+    }
+}
+
+/// Whether `task` takes requests to finish early on its stdin.
+fn finishes_on_request(task: Task) -> bool {
+    family(task).is_some()
+}
+
+/// A line a running task reads on its stdin.
+const FINISH: &str = "stop";
+/// The line that pauses or resumes a running recording.
+const PAUSE: &str = "pause";
 
 /// A capture to start: its number, its task, its arguments, and the running capture it replaces.
 #[derive(Debug, PartialEq, Eq)]
@@ -100,8 +127,8 @@ struct Launch {
 }
 
 impl Launch {
-    /// What a request for `task` does: finish a running scrolling capture when it asks for
-    /// another, or else plan `task`, which now counts as the running one, replacing any other.
+    /// What a request for `task` does: finish a running scrolling capture or recording when it
+    /// asks for another of its family, or else plan `task`, which now counts as the running one, replacing any other.
     /// None once closed.
     fn begin(&mut self, task: impl Into<Task>) -> Option<Request> {
         let task = task.into();
@@ -110,7 +137,7 @@ impl Launch {
         }
         if let Some(running) = self.running
             && finishes_on_request(running.task)
-            && finishes_on_request(task)
+            && family(running.task) == family(task)
         {
             return Some(Request::Finish(running.id));
         }
@@ -184,10 +211,10 @@ impl Launcher {
         lock(&self.launch).close()
     }
 
-    /// Stops the running capture, if any, and starts `task` (a capture or a screen tool); a failure is shown as a
-    /// notification, unless a newer capture replaced this one. Returns the thread that waits
-    /// for the capture; none once the launcher is closed, or when the request only asked a
-    /// running scrolling capture to finish.
+    /// Stops the running capture, if any, and starts `task` (a capture, a screen tool or a
+    /// recording); a failure is shown as a notification, unless a newer capture replaced this
+    /// one. Returns the thread that waits for the capture; none once the launcher is closed, or
+    /// when the request only asked a running scrolling capture or recording to finish.
     pub fn start(self: &Arc<Self>, task: impl Into<Task>) -> Option<JoinHandle<()>> {
         // Planning and stopping under one lock: a replaced capture whose process is not
         // started yet sees it is replaced when it registers, and stops itself.
@@ -198,7 +225,7 @@ impl Launcher {
                 Request::Finish(id) => {
                     drop(launch);
                     if let Err(error) = self.finish(id) {
-                        show_failure("Cannot stop the scrolling capture", &format!("{error:#}"));
+                        show_failure("Cannot stop the running capture", &format!("{error:#}"));
                     }
                     return None;
                 }
@@ -232,16 +259,45 @@ impl Launcher {
     /// Asks capture `id` on its stdin to finish early. Fails when its process is not there: not
     /// started yet, or just ended.
     fn finish(&self, id: u64) -> Result<()> {
+        self.tell(id, FINISH)
+    }
+
+    /// Asks the running recording to pause, or to resume when paused. Fails when no recording
+    /// runs.
+    pub fn pause(&self) -> Result<()> {
+        self.tell_recording(PAUSE)
+    }
+
+    /// Asks the running recording to stop and save. Fails when no recording runs.
+    pub fn stop_recording(&self) -> Result<()> {
+        self.tell_recording(FINISH)
+    }
+
+    /// Writes `line` to the stdin of the running recording.
+    fn tell_recording(&self, line: &str) -> Result<()> {
+        let running = lock(&self.launch).running;
+        match running {
+            Some(Running {
+                id,
+                task: Task::Record(_),
+            }) => self.tell(id, line),
+            _ => Err(anyhow!("no recording runs")),
+        }
+    }
+
+    /// Writes `line` to the stdin of capture `id`. Fails when its process is not there: not
+    /// started yet, or just ended.
+    fn tell(&self, id: u64, line: &str) -> Result<()> {
         let mut children = lock(&self.children);
         let child = children
             .get_mut(&id)
-            .context("the scrolling capture is starting or ending; press again if it still runs")?;
+            .context("the capture is starting or ending; press again if it still runs")?;
         child
             .stdin
             .as_mut()
-            .context("the capture takes no request to finish")?
-            .write_all(b"stop\n")
-            .context("cannot ask the capture to finish")
+            .context("the capture takes no requests")?
+            .write_all(format!("{line}\n").as_bytes())
+            .context("cannot pass the request to the capture")
     }
 
     /// Runs the capture process `plan` describes to its end.
@@ -281,6 +337,58 @@ impl Launcher {
     }
 }
 
+/// The launchers the tray and the global shortcuts share: one for the captures and screen tools,
+/// which run one at a time, and one for a recording beside them.
+pub struct Launchers {
+    pub captures: Arc<Launcher>,
+    pub recordings: Arc<Launcher>,
+}
+
+impl Launchers {
+    /// Launchers of the pv_scatto executable `exe`.
+    pub fn new(exe: PathBuf) -> Self {
+        Self {
+            captures: Arc::new(Launcher::new(exe.clone())),
+            recordings: Arc::new(Launcher::new(exe)),
+        }
+    }
+
+    /// The launcher that runs `task`.
+    fn of(&self, task: Task) -> &Arc<Launcher> {
+        match task {
+            Task::Record(_) => &self.recordings,
+            Task::Capture(_) | Task::Tool(_) => &self.captures,
+        }
+    }
+
+    /// Starts `task` on its launcher, as [`Launcher::start`] does.
+    pub fn start(&self, task: impl Into<Task>) -> Option<JoinHandle<()>> {
+        let task = task.into();
+        self.of(task).start(task)
+    }
+
+    /// The delay of the next captures and recordings.
+    pub fn delay(&self) -> u32 {
+        self.captures.delay()
+    }
+
+    pub fn set_delay(&self, delay: u32) {
+        self.captures.set_delay(delay);
+        self.recordings.set_delay(delay);
+    }
+
+    /// Refuses every capture and recording from now on, if neither a capture nor a recording
+    /// runs; returns whether it did. While one runs, both stay open.
+    pub fn close(&self) -> bool {
+        let mut recordings = lock(&self.recordings.launch);
+        let mut captures = lock(&self.captures.launch);
+        if recordings.running.is_some() || captures.running.is_some() {
+            return false;
+        }
+        recordings.close() && captures.close()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::process::ExitStatusExt;
@@ -288,8 +396,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::mode::{Scroll, Tool, Whole};
-    use crate::test_support::{fake_pv_scatto, scratch, size};
+    use crate::mode::{Record, Scroll, Tool, Whole};
+    use crate::test_support::{fake_pv_scatto, scratch, size, wait_for_args};
 
     #[test]
     fn a_capture_passes_its_delay_only_when_there_is_one() {
@@ -438,25 +546,13 @@ mod tests {
         Ok(())
     }
 
-    /// Waits until the fake capture wrote `args`.
-    fn wait_for(dir: &Path, args: &str) {
-        let begun = Instant::now();
-        while !std::fs::read_to_string(dir.join("args")).is_ok_and(|written| written == args) {
-            assert!(
-                begun.elapsed() < Duration::from_secs(5),
-                "the capture did not write {args:?}"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
     #[test]
     fn the_scrolling_hotkey_again_asks_the_capture_to_finish() -> Result<()> {
         let dir = scratch("launcher-finish")?;
         std::fs::create_dir_all(&dir)?;
         let launcher = recording_launcher(&dir)?;
         let scroll = launcher.start(Mode::Scroll(Scroll::Here));
-        wait_for(&dir, "scroll-here\n");
+        wait_for_args(&dir, "scroll-here\n");
         assert!(launcher.start(Mode::Scroll(Scroll::Here)).is_none());
         join(scroll)?;
         assert_eq!(
@@ -485,7 +581,7 @@ mod tests {
         let launcher = recording_launcher(&dir)?;
         let pick = launcher.start(Mode::Whole(Whole::Pick));
         let begun = Instant::now();
-        wait_for(&dir, "pick\n");
+        wait_for_args(&dir, "pick\n");
         assert!(launcher.busy());
         let full = launcher.start(Mode::Whole(Whole::Screen));
         join(pick)?;
@@ -496,6 +592,95 @@ mod tests {
         );
         assert!(!launcher.busy());
         assert_eq!(std::fs::read_to_string(dir.join("args"))?, "pick\nfull\n");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_recording_request_stops_a_running_recording_and_does_not_finish_a_scroll() -> Result<()> {
+        let mut launch = Launch {
+            delay: 3,
+            ..Launch::default()
+        };
+        let region = started(launch.begin(Record::Region))?;
+        assert_eq!(region.args, ["record-region", "--delay", "3"]);
+        assert_eq!(
+            launch.begin(Record::Screen),
+            Some(Request::Finish(region.id))
+        );
+        let scroll = started(launch.begin(Mode::Scroll(Scroll::Page)))?;
+        assert_eq!(scroll.replaces, Some(region.id));
+        let window = started(launch.begin(Record::Window))?;
+        assert_eq!(window.replaces, Some(scroll.id));
+        assert_eq!(failure_title(Record::Window.into()), "Recording failed");
+        Ok(())
+    }
+
+    #[test]
+    fn a_capture_taken_while_recording_leaves_the_recording_running() -> Result<()> {
+        let dir = scratch("launchers-record")?;
+        std::fs::create_dir_all(&dir)?;
+        let launchers = Launchers::new(fake_pv_scatto(&dir)?);
+        launchers.set_delay(2);
+        assert_eq!(launchers.delay(), 2);
+        launchers.set_delay(0);
+        let recording = launchers.start(Record::Region);
+        wait_for_args(&dir, "record-region\n");
+        join(launchers.start(Mode::Whole(Whole::Window)))?;
+        assert!(launchers.recordings.busy(), "the recording still runs");
+        assert!(!launchers.close(), "a recording runs");
+        launchers.recordings.pause()?;
+        wait_for_args(&dir, "record-region\nwindow\ngot pause\n");
+        assert!(launchers.start(Record::Screen).is_none());
+        join(recording)?;
+        assert_eq!(
+            std::fs::read_to_string(dir.join("args"))?,
+            "record-region\nwindow\ngot pause\ngot stop\n"
+        );
+        let again = launchers.start(Record::Window);
+        wait_for_args(
+            &dir,
+            "record-region\nwindow\ngot pause\ngot stop\nrecord-window\n",
+        );
+        launchers.recordings.stop_recording()?;
+        join(again)?;
+        assert!(
+            launchers.recordings.stop_recording().is_err(),
+            "no recording runs"
+        );
+        assert!(launchers.recordings.pause().is_err(), "no recording runs");
+        assert!(launchers.close());
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_running_capture_keeps_recordings_open_too() -> Result<()> {
+        let dir = scratch("launchers-close")?;
+        std::fs::create_dir_all(&dir)?;
+        let launchers = Launchers::new(fake_pv_scatto(&dir)?);
+        let scroll = launchers.start(Mode::Scroll(Scroll::Page));
+        wait_for_args(&dir, "scroll-page\n");
+        assert!(!launchers.close(), "a capture runs");
+        let recording = launchers.start(Record::Screen);
+        assert!(recording.is_some(), "recordings stay open");
+        wait_for_args(&dir, "scroll-page\nrecord-screen\n");
+        launchers.recordings.stop_recording()?;
+        join(recording)?;
+        assert!(
+            launchers.start(Mode::Scroll(Scroll::Page)).is_none(),
+            "it finishes the scroll"
+        );
+        join(scroll)?;
+        assert!(launchers.close());
+        assert!(
+            launchers.start(Record::Screen).is_none(),
+            "recordings closed"
+        );
+        assert!(
+            launchers.start(Mode::Whole(Whole::Window)).is_none(),
+            "captures closed"
+        );
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

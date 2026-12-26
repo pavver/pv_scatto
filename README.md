@@ -3,6 +3,7 @@
 An open-source screenshot tool for Linux, written in Rust, inspired by FastStone Capture.
 
 **Status:** early. It runs in the tray and captures a region, a fixed-size region, the active monitor, the active window, a clicked window or a scrolling window, with an optional delay, then opens the capture in an editor to annotate, save and copy.
+It also records a region, a window or the active monitor to a small video.
 The UI is egui with the [Operator Design System](https://github.com/pavver/operator-design-system).
 The prototype that proved the capture paths is kept under the git tag `prototype`.
 
@@ -19,7 +20,7 @@ KDE Plasma on Wayland is supported first; other desktops will follow behind a ca
 ## Tray and hotkeys
 
 `pv_scatto` with no command (or `pv_scatto tray`) stays in the tray.
-Its menu lists every function: the capture modes, fixed sizes, repeat, the screen tools, a delay (none, 3, 5 or 10 seconds), Settings, opening an image in the editor, the screenshot folder and Quit; planned functions are greyed out.
+Its menu lists every function: the capture modes, fixed sizes, repeat, recording the screen, the screen tools, a delay (none, 3, 5 or 10 seconds), Settings, opening an image in the editor, the screenshot folder and Quit; planned functions are greyed out.
 "Open an image in the editor..." asks for a PNG through the desktop's file chooser (the XDG portal).
 A left click on the icon captures a region.
 Only one tray runs per session: launching it again prints `pv_scatto is already running in the tray` and exits.
@@ -46,10 +47,15 @@ pv_scatto asks for FastStone Capture's defaults:
 | Ctrl+Alt+Print | a scrolling window from the top (FastStone's scrolling hotkey) |
 | Shift+Alt+Print | a scrolling window from where it is |
 | (none) | repeat the last capture |
+| Meta+Shift+R | record a region (again: stop and save) |
+| Meta+Ctrl+R | record a window you click (again: stop and save) |
+| Meta+Alt+R | record the active monitor (again: stop and save) |
+| (none) | pause or resume the recording |
 
 Change them in System Settings > Keyboard > Shortcuts, under pv_scatto.
 The portal knows pv_scatto only through its desktop entry `pv_scatto.desktop`: the package installs it, and `pv_scatto install` writes it for a build run from the source tree.
 Spectacle holds Print (launch Spectacle) and Shift+Print (full screen) by default, and a key another app holds stays unassigned for pv_scatto: clear it under Spectacle in the same settings page, then set it for pv_scatto.
+The recording keys are Spectacle's own recording keys, so the same applies to them.
 
 `pv_scatto install` writes `~/.local/share/applications/pv_scatto.desktop` and `~/.config/autostart/pv_scatto.desktop`, both running the binary it was started from, so the tray starts with the session, and the two icons into `~/.local/share/icons/hicolor/scalable/apps/`.
 To stop that, delete the autostart file.
@@ -184,6 +190,36 @@ A new capture or tool replaces one that runs.
 * Pin: a borderless window with the image; drag it to move it, the wheel zooms, 1 to 9 make it 10 to 90 % opaque and 0 opaque again, Esc or a double click closes it, and a right click offers Copy, Save (a new file in `~/Pictures/pv_scatto/`), Edit and Close.
   KDE Plasma on Wayland does not keep it above other windows: an app cannot ask that there, only a KWin window rule the user sets can (the window's title is `pv_scatto pin`).
 * History: the newest 100 PNG files of `~/Pictures/pv_scatto/` with thumbnails, newest first; each opens in the editor, goes on the clipboard, or moves to the trash (where the file manager can restore it).
+
+## Screen recording
+
+```sh
+./target/release/pv_scatto record-region   # select on the frozen monitor, then record that rectangle
+./target/release/pv_scatto record-window   # click a window (Esc cancels), then record it with its title bar
+./target/release/pv_scatto record-screen   # record the active monitor
+```
+
+Each takes `--delay SECONDS`, counted down after choosing what to record; the tray's Delay applies too.
+A recording runs until a line on its stdin stops it: Enter in a terminal, or from the tray the same hotkey again, any other recording hotkey, or the tray's Recording > Stop and save the recording.
+A stop asked before the first frame (during the delay or while choosing) records nothing.
+A line `pause` (the pause hotkey, or Recording > Pause or resume the recording) pauses it and resumes it; the paused time is left out of the video.
+While a recording runs the tray icon turns into a red record mark, and captures and screen tools still work beside it.
+The video is saved as `~/Videos/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.mp4`; the command prints the path and a notification names it.
+If the recorded window closes, the recording ends and keeps what it has.
+
+Videos are small: frames come from KWin at the chosen rate (`record_fps = 30` by default in the settings file, from 1 to 60; Settings in the tray offers 10, 15, 24, 30 and 60), a frame identical to the one before is not encoded again, and the codec is AV1 (SVT-AV1, preset 8, CRF 35) in MP4.
+A 30-second 1080p screencast of scrolling code took 343 kB in the measurements; a still screen about 1.7 kB for 30 s.
+`record_codec = h264` (Settings: H.264) gives larger files that play in every player.
+KWin hands over about 36 frames a second of a 1080p monitor; at a higher rate frames are repeated, which costs nothing in the file.
+The frames come from KWin's screenshot interface, so recording needs no permission dialog, and nothing is recorded while paused.
+
+The pointer is in the video. With `record_highlight = on` (the default; Settings: highlight the pointer and clicks) a translucent yellow halo follows it, and KWin's Mouse Click Animation effect is turned on for the recording to draw rings at clicks (on the screen too; it is turned off again afterwards unless it was on before).
+A small KWin script, loaded for the recording and removed after, tells pv_scatto where the pointer is.
+
+Key presses are not shown yet: on Wayland only KWin sees every key, and it lets only the screen reader watch them; see [docs/recorder-findings.md](docs/recorder-findings.md) for what that would take.
+There is no sound.
+
+Recording needs `ffmpeg` with the SVT-AV1 and x264 encoders (Arch's `ffmpeg` package has both).
 
 ## Install on Arch Linux
 

@@ -1,4 +1,5 @@
-//! The capture modes: what a user asks for, from the command line, the tray menu or a hotkey.
+//! The capture modes, screen tools and recording sources: what a user asks for, from the command
+//! line, the tray menu or a hotkey.
 
 use crate::geometry::Size;
 
@@ -117,11 +118,46 @@ impl Tool {
     }
 }
 
-/// What the launcher runs: a capture or a screen tool.
+/// What a screen recording shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Record {
+    /// A rectangle drawn on the frozen active monitor.
+    Region,
+    /// A window the user clicks.
+    Window,
+    /// The active monitor.
+    Screen,
+}
+
+impl Record {
+    /// Every source, in menu order.
+    pub const ALL: [Self; 3] = [Self::Region, Self::Window, Self::Screen];
+
+    /// The `pv_scatto` subcommand that records this source.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Region => "record-region",
+            Self::Window => "record-window",
+            Self::Screen => "record-screen",
+        }
+    }
+
+    /// The name of the recording in menus and shortcut settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Region => "Record a region",
+            Self::Window => "Record a window",
+            Self::Screen => "Record the active monitor",
+        }
+    }
+}
+
+/// What the launcher runs: a capture, a screen tool or a screen recording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
     Capture(Mode),
     Tool(Tool),
+    Record(Record),
 }
 
 impl From<Mode> for Task {
@@ -136,12 +172,19 @@ impl From<Tool> for Task {
     }
 }
 
+impl From<Record> for Task {
+    fn from(record: Record) -> Self {
+        Self::Record(record)
+    }
+}
+
 impl Task {
     /// The `pv_scatto` subcommand words that run this task.
     pub fn args(self) -> Vec<String> {
         match self {
             Self::Capture(mode) => mode.args(),
             Self::Tool(tool) => vec![tool.word().to_owned()],
+            Self::Record(record) => vec![record.word().to_owned()],
         }
     }
 
@@ -150,6 +193,7 @@ impl Task {
         match self {
             Self::Capture(mode) => mode.label(),
             Self::Tool(tool) => tool.label().to_owned(),
+            Self::Record(record) => record.label().to_owned(),
         }
     }
 }
@@ -183,6 +227,21 @@ mod tests {
         let words: Vec<_> = Tool::ALL.map(|tool| Task::from(tool).args()).concat();
         assert_eq!(words, ["pick-color", "ruler", "magnify"]);
         assert_eq!(Task::from(Tool::Ruler).label(), "Measure on the screen");
+    }
+
+    #[test]
+    fn a_recording_task_runs_the_subcommand_of_its_source() {
+        let words: Vec<_> = Record::ALL.map(|record| Task::from(record).args()).concat();
+        assert_eq!(words, ["record-region", "record-window", "record-screen"]);
+        let labels = Record::ALL.map(|record| Task::from(record).label());
+        assert_eq!(
+            labels,
+            [
+                "Record a region",
+                "Record a window",
+                "Record the active monitor"
+            ]
+        );
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Screen capture on KDE Plasma (Wayland) through KWin's private `org.kde.KWin.ScreenShot2`
-//! D-Bus interface, and picking a window by its id through `org.kde.KWin`.
+//! D-Bus interface, the frames of a recording on one kept connection, and picking a window by
+//! its id through `org.kde.KWin`.
 //!
 //! Protocol summary (interface version 5, KWin 6.8):
 //! * Every method takes an options dict `a{sv}` and a pipe write end `h`.
@@ -20,7 +21,7 @@ use crate::geometry::Size;
 use crate::image::RgbImage;
 use crate::pixel::{QImageFormat, decode};
 
-const SERVICE: &str = "org.kde.KWin";
+pub(crate) const SERVICE: &str = "org.kde.KWin";
 const PATH: &str = "/org/kde/KWin/ScreenShot2";
 const INTERFACE: &str = "org.kde.KWin.ScreenShot2";
 
@@ -45,6 +46,10 @@ enum Call<'a> {
     PickWindow,
     /// The window of this id, its content only.
     Window(&'a str),
+    /// The monitor of this connector name, with the pointer: a frame of a recording.
+    Screen(&'a str),
+    /// The window of this id with its title bar and the pointer: a frame of a recording.
+    FramedWindow(&'a str),
 }
 
 impl Call<'_> {
@@ -53,8 +58,14 @@ impl Call<'_> {
             Self::ActiveScreen => "CaptureActiveScreen",
             Self::ActiveWindow => "CaptureActiveWindow",
             Self::PickWindow => "CaptureInteractive",
-            Self::Window(_) => "CaptureWindow",
+            Self::Window(_) | Self::FramedWindow(_) => "CaptureWindow",
+            Self::Screen(_) => "CaptureScreen",
         }
+    }
+
+    /// Whether the pointer is in the image: only in the frames of a recording.
+    fn cursor(self) -> bool {
+        matches!(self, Self::Screen(_) | Self::FramedWindow(_))
     }
 
     /// Whether the title bar and frame are in the image: only a window's content is not.
@@ -88,6 +99,42 @@ pub fn capture_window(id: &str) -> Result<RgbImage> {
     zbus::block_on(capture(Call::Window(id)))
 }
 
+/// Captures the active monitor like [`capture_active_screen`], with the connector name of the
+/// monitor (such as `HDMI-A-1`), which [`Frames::screen`] captures again.
+pub fn capture_active_screen_named() -> Result<(RgbImage, String)> {
+    zbus::block_on(async {
+        let (metadata, data) = call(&session().await?, Call::ActiveScreen).await?;
+        Ok((
+            parse_reply(&metadata, &data)?,
+            text(&metadata, "screen")?.to_owned(),
+        ))
+    })
+}
+
+/// A connection to KWin kept for the many captures of a recording; each frame shows the
+/// pointer.
+pub struct Frames {
+    connection: Connection,
+}
+
+impl Frames {
+    pub fn connect() -> Result<Self> {
+        Ok(Self {
+            connection: zbus::block_on(session())?,
+        })
+    }
+
+    /// The monitor of the connector name `screen`, in device pixels.
+    pub fn screen(&self, screen: &str) -> Result<RgbImage> {
+        zbus::block_on(capture_on(&self.connection, Call::Screen(screen)))
+    }
+
+    /// The window `id` names with its title bar, in device pixels.
+    pub fn window(&self, id: &str) -> Result<RgbImage> {
+        zbus::block_on(capture_on(&self.connection, Call::FramedWindow(id)))
+    }
+}
+
 /// Lets the user click a window and returns its id; none when the user cancels. The pointer stays
 /// where the user clicked, and KWin keeps the click to itself. Like [`pick_window`], it waits
 /// for the user however long it takes.
@@ -103,7 +150,7 @@ fn picked<T>(result: Result<T>) -> Result<Option<T>> {
     }
 }
 
-async fn session() -> Result<Connection> {
+pub(crate) async fn session() -> Result<Connection> {
     Connection::session()
         .await
         .context("cannot connect to the D-Bus session bus")
@@ -139,7 +186,12 @@ fn is_cancelled(error: &anyhow::Error) -> bool {
 
 /// Makes one capture call and decodes the image.
 async fn capture(call: Call<'_>) -> Result<RgbImage> {
-    let (metadata, data) = self::call(&session().await?, call).await?;
+    capture_on(&session().await?, call).await
+}
+
+/// Makes one capture call on `connection` and decodes the image.
+async fn capture_on(connection: &Connection, call: Call<'_>) -> Result<RgbImage> {
+    let (metadata, data) = self::call(connection, call).await?;
     parse_reply(&metadata, &data)
 }
 
@@ -154,7 +206,7 @@ async fn call(connection: &Connection, call: Call<'_>) -> Result<(Metadata, Vec<
         reader.read_to_end(&mut data).map(|_| data)
     });
     let options = HashMap::from([
-        ("include-cursor", Variant::from(false)),
+        ("include-cursor", Variant::from(call.cursor())),
         ("include-decoration", Variant::from(call.decorated())),
         ("include-shadow", Variant::from(false)),
         ("native-resolution", Variant::from(true)),
@@ -164,7 +216,9 @@ async fn call(connection: &Connection, call: Call<'_>) -> Result<(Metadata, Vec<
     let pipe = Fd::from(&writer);
     let reply = match call {
         Call::PickWindow => screenshot(connection, method, &(PICK_WINDOW, options, pipe)).await,
-        Call::Window(id) => screenshot(connection, method, &(id, options, pipe)).await,
+        Call::Window(id) | Call::FramedWindow(id) | Call::Screen(id) => {
+            screenshot(connection, method, &(id, options, pipe)).await
+        }
         Call::ActiveScreen | Call::ActiveWindow => {
             screenshot(connection, method, &(options, pipe)).await
         }
@@ -314,6 +368,35 @@ mod tests {
         )?));
         assert!(!is_cancelled(&anyhow!("cannot create a pipe")));
         Ok(())
+    }
+
+    #[test]
+    fn a_screen_reply_names_its_monitor() -> Result<()> {
+        let mut reply = rgbx_2x1()?;
+        assert!(text(&reply, "screen").is_err());
+        reply.insert(
+            "screen".to_owned(),
+            Variant::from("HDMI-A-1").try_to_owned()?,
+        );
+        assert_eq!(text(&reply, "screen")?, "HDMI-A-1");
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_frames_of_a_recording_show_the_pointer() {
+        assert!(Call::Screen("HDMI-A-1").cursor());
+        assert!(Call::FramedWindow("{id}").cursor());
+        for call in [
+            Call::ActiveScreen,
+            Call::ActiveWindow,
+            Call::PickWindow,
+            Call::Window("{id}"),
+        ] {
+            assert!(!call.cursor(), "{call:?}");
+        }
+        assert!(Call::FramedWindow("{id}").decorated());
+        assert_eq!(Call::Screen("HDMI-A-1").method(), "CaptureScreen");
+        assert_eq!(Call::FramedWindow("{id}").method(), "CaptureWindow");
     }
 
     #[test]
