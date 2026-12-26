@@ -2,6 +2,8 @@
 
 pub mod capture;
 pub mod clipboard;
+pub mod colour;
+pub mod detached;
 pub mod editor;
 pub mod editor_window;
 pub mod export;
@@ -23,8 +25,11 @@ pub mod scroll;
 pub mod settings;
 pub mod shortcuts;
 pub mod state;
+pub mod tools;
+pub mod trash;
 pub mod tray;
 pub mod upgrade;
+pub mod window;
 
 #[cfg(test)]
 mod test_support;

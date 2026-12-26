@@ -20,6 +20,7 @@
 
 use eframe::egui::{Color32, Mesh, Painter, Rect, Shape};
 
+use crate::colour::Hsl;
 use crate::geometry::{Pixel, PixelRect, Size};
 use crate::image::RgbImage;
 
@@ -60,66 +61,6 @@ impl Tint {
 /// How strongly `line` stands out on `background`: the APCA lightness contrast, either polarity.
 fn strength(line: [u8; 3], background: [u8; 3]) -> f64 {
     apca_w3::lightness_contrast_srgb_u8(line, background).abs()
-}
-
-/// A colour as HSL: hue in degrees, saturation and lightness from 0 to 1.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Hsl {
-    hue: f32,
-    saturation: f32,
-    lightness: f32,
-}
-
-impl Hsl {
-    fn of([r, g, b]: [u8; 3]) -> Self {
-        let [r, g, b] = [r, g, b].map(|c| f32::from(c) / 255.0);
-        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
-        let lightness = (max + min) / 2.0;
-        let chroma = max - min;
-        if chroma == 0.0 {
-            return Self {
-                hue: 0.0,
-                saturation: 0.0,
-                lightness,
-            };
-        }
-        let sector = if max == r {
-            (g - b) / chroma
-        } else if max == g {
-            (b - r) / chroma + 2.0
-        } else {
-            (r - g) / chroma + 4.0
-        };
-        Self {
-            hue: (sector * 60.0).rem_euclid(360.0),
-            saturation: chroma / (1.0 - (2.0 * lightness - 1.0).abs()),
-            lightness,
-        }
-    }
-
-    fn rgb(self) -> [u8; 3] {
-        let chroma = (1.0 - (2.0 * self.lightness - 1.0).abs()) * self.saturation;
-        let sector = self.hue.rem_euclid(360.0) / 60.0;
-        let second = chroma * (1.0 - (sector.rem_euclid(2.0) - 1.0).abs());
-        let (r, g, b) = match sector as u32 {
-            0 => (chroma, second, 0.0),
-            1 => (second, chroma, 0.0),
-            2 => (0.0, chroma, second),
-            3 => (0.0, second, chroma),
-            4 => (second, 0.0, chroma),
-            _ => (chroma, 0.0, second),
-        };
-        let base = self.lightness - chroma / 2.0;
-        [r, g, b].map(|c| ((c + base).clamp(0.0, 1.0) * 255.0).round() as u8)
-    }
-
-    fn with_lightness(self, lightness: f32) -> [u8; 3] {
-        Self { lightness, ..self }.rgb()
-    }
-
-    fn with_hue(self, hue: f32) -> [u8; 3] {
-        Self { hue, ..self }.rgb()
-    }
 }
 
 /// `colour` with its lightness moved towards the end (white or black) that stands out more on
@@ -356,21 +297,6 @@ mod tests {
     fn hue_distance(a: f32, b: f32) -> f32 {
         let d = (a - b).rem_euclid(360.0);
         d.min(360.0 - d)
-    }
-
-    #[test]
-    fn hsl_reads_back_every_colour() {
-        let steps = (0..=255).step_by(17).map(|c| c as u8);
-        for r in steps.clone() {
-            for g in steps.clone() {
-                for b in steps.clone() {
-                    assert_eq!(Hsl::of([r, g, b]).rgb(), [r, g, b]);
-                }
-            }
-        }
-        let orange = Hsl::of([255, 128, 0]);
-        assert!((orange.hue - 30.0).abs() < 0.5 && orange.saturation == 1.0);
-        assert_eq!(orange.with_hue(30.0 + 360.0), orange.with_hue(30.0));
     }
 
     #[test]

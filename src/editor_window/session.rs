@@ -189,6 +189,11 @@ impl Session {
         Ok(path)
     }
 
+    /// Shows the image in a pin window of its own.
+    pub fn pin(&self, fonts: &Fonts) -> Result<()> {
+        crate::tools::pin::hand_off(&self.outputs.server, &self.rendered(fonts)?)
+    }
+
     /// Puts the image on the clipboard.
     pub fn copy(&mut self, fonts: &Fonts) -> Result<()> {
         output::copy(&self.rendered(fonts)?, &self.outputs.server)?;
@@ -348,6 +353,15 @@ mod tests {
             ))
         );
         std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_pin_that_cannot_start_says_why() -> Result<()> {
+        let dir = scratch("session-pin")?;
+        let opened = Opened::capture(Document::new(counting()));
+        let error = session(&dir, opened, Stub::Fails)?.pin(fonts()).err();
+        assert_eq!(error.map(|e| e.to_string()), Some("boom".to_owned()));
         Ok(())
     }
 

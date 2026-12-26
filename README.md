@@ -19,7 +19,7 @@ KDE Plasma on Wayland is supported first; other desktops will follow behind a ca
 ## Tray and hotkeys
 
 `pv_scatto` with no command (or `pv_scatto tray`) stays in the tray.
-Its menu lists every function: the capture modes, fixed sizes, repeat, a delay (none, 3, 5 or 10 seconds), Settings, opening an image in the editor, the screenshot folder and Quit; planned functions are greyed out.
+Its menu lists every function: the capture modes, fixed sizes, repeat, the screen tools, a delay (none, 3, 5 or 10 seconds), Settings, opening an image in the editor, the screenshot folder and Quit; planned functions are greyed out.
 "Open an image in the editor..." asks for a PNG through the desktop's file chooser (the XDG portal).
 A left click on the icon captures a region.
 Only one tray runs per session: launching it again prints `pv_scatto is already running in the tray` and exits.
@@ -135,7 +135,7 @@ After a capture the editor window opens on it by itself.
 It runs as its own `pv_scatto edit -` process, which gets the capture on stdin: the capture process ends at once, a new capture never closes an open editor, and several editors can be open.
 `pv_scatto edit FILE` opens a PNG, or a project file (`.pvs.png`) with every object still editable.
 
-The toolbar holds, left to right: Copy, Save, Save as, Save project; Undo, Redo; the tools; zoom out, fit, 100 %, zoom in and the zoom.
+The toolbar holds, left to right: Copy, Save, Save as, Save project, Pin to the screen; Undo, Redo; the tools; zoom out, fit, 100 %, zoom in and the zoom.
 The panel on the right shows the style of the current tool, of the selected object or of the text being typed; changing it restyles the selection as one undo step.
 The status line shows the image size, the pointer position in image pixels, and a font that was missing and replaced.
 
@@ -161,6 +161,29 @@ Closing with unsaved changes, or a capture not yet saved or copied, asks first.
 
 The editor core is the library module `src/editor/`: objects over a capture, edits with undo, anti-aliased rendering at the image's resolution, PNG and project output.
 Text alignment, outline and shadow, bring to front and send back exist in the core but have no control in the window yet.
+
+## Screen tools
+
+The tray's Screen tools submenu runs them, and so do these commands; System Settings > Keyboard > Shortcuts lists the first three under pv_scatto with no key, as FastStone Capture gives them none.
+
+```sh
+./target/release/pv_scatto pick-color   # click a pixel: its colour goes on the clipboard as text
+./target/release/pv_scatto ruler        # drag to measure
+./target/release/pv_scatto magnify      # look at the screen zoomed in
+./target/release/pv_scatto pin shot.png # keep an image in a small window; `-` reads a PNG from stdin
+./target/release/pv_scatto history      # recent captures in ~/Pictures/pv_scatto
+```
+
+`pick-color`, `ruler` and `magnify` freeze the active monitor like `region`; the picker and the ruler show the guide lines (G switches their tint) and the magnifier panel; Esc or a right click closes any of them.
+A new capture or tool replaces one that runs.
+
+* Colour picker: H, R, L or Tab choose `#0AABFF`, `rgb(10, 171, 255)` or `hsl(201, 100%, 52%)` before the click (or Enter); a notification shows the colour in all three, and the command prints the copied text.
+* Ruler: the label gives the width and height spanned in pixels, both ends counted as in the region's size label, then the line's length between the two pixels' centres and its angle counterclockwise from the right; Shift keeps the line level or upright; a new drag measures again.
+* Magnifier: a lens follows the pointer over the frozen screen at 2, 3, 4, 6, 8, 12 or 16 times; the wheel or + and - change it.
+  It is frozen, not live: on Wayland an app learns where the pointer is only over its own windows, and its own window would be in every capture it took.
+* Pin: a borderless window with the image; drag it to move it, the wheel zooms, 1 to 9 make it 10 to 90 % opaque and 0 opaque again, Esc or a double click closes it, and a right click offers Copy, Save (a new file in `~/Pictures/pv_scatto/`), Edit and Close.
+  KDE Plasma on Wayland does not keep it above other windows: an app cannot ask that there, only a KWin window rule the user sets can (the window's title is `pv_scatto pin`).
+* History: the newest 100 PNG files of `~/Pictures/pv_scatto/` with thumbnails, newest first; each opens in the editor, goes on the clipboard, or moves to the trash (where the file manager can restore it).
 
 ## Install on Arch Linux
 

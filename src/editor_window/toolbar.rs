@@ -95,6 +95,12 @@ pub fn show(ui: &mut Ui, icons: &Icons, state: &State) -> Option<Command> {
                 enabled: true,
                 command: Command::SaveProject,
             },
+            Button {
+                icon: icons.pin,
+                label: "Pin to the screen",
+                enabled: true,
+                command: Command::Pin,
+            },
         ];
         pressed = pressed.or(group(ui, "pv-outputs", &outputs));
         let history = [

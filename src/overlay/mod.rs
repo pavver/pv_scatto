@@ -1,6 +1,7 @@
 //! The selection overlay: a borderless fullscreen window showing the frozen screen at 1:1, where
 //! the user selects a rectangle; a confirmed selection is delivered before the window closes.
 
+pub mod frozen;
 pub mod guides;
 pub mod layout;
 pub mod magnifier;
@@ -15,12 +16,12 @@ use std::rc::Rc;
 
 use anyhow::{Result, anyhow};
 use eframe::egui::{self, ViewportBuilder, ViewportCommand};
-use operator_ui_egui::{Theme, apply, install_fonts};
 
 use crate::export::{Delivered, Export};
 use crate::geometry::PixelRect;
 use crate::image::RgbImage;
 use crate::install::APP_ID;
+use crate::window::{self, Shade};
 
 use guides::Tint;
 use selection::{Start, Step};
@@ -46,17 +47,14 @@ type Slot = Rc<RefCell<Option<Result<Outcome>>>>;
 pub fn run(image: RgbImage, start: Start, tint: Tint, export: Export) -> Result<Outcome> {
     let slot: Slot = Rc::default();
     let app = App::new(image, start, tint, export, Rc::clone(&slot));
-    eframe::run_native(
-        APP_ID,
-        native_options(),
-        Box::new(move |cc| {
-            install_fonts(&cc.egui_ctx);
-            apply(&cc.egui_ctx, &Theme::operator(true));
-            Ok(Box::new(app))
-        }),
-    )
-    .map_err(|error| anyhow!("cannot open the overlay window: {error}"))?;
+    open_fullscreen(app, "the overlay")?;
     take_result(&slot)
+}
+
+/// Runs `app` in a borderless fullscreen window in the dark theme until it closes; `what` names
+/// the window in the error when it cannot open.
+pub fn open_fullscreen(app: impl eframe::App + 'static, what: &str) -> Result<()> {
+    window::run(native_options(), app, what, Shade::Dark)
 }
 
 /// A borderless fullscreen window.

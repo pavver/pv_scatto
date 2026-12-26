@@ -87,6 +87,8 @@ const SAVE_AS: &str = svg!(
     stroke!("M15 16l2 2 4-4")
 );
 
+const PIN: &str = svg!("<path d=\"M9 3h6v2l-1 1v5l3 3v2h-4v6l-1 1-1-1v-6H6v-2l3-3V6L8 5V3z\"/>");
+
 /// Every icon of the editor, checked once when the window opens.
 pub struct Icons {
     pub select: Icon,
@@ -108,6 +110,7 @@ pub struct Icons {
     pub actual: Icon,
     pub project: Icon,
     pub save_as: Icon,
+    pub pin: Icon,
 }
 
 impl Icons {
@@ -134,6 +137,7 @@ impl Icons {
             actual: icon("pv-actual", ACTUAL)?,
             project: icon("pv-project", PROJECT)?,
             save_as: icon("pv-save-as", SAVE_AS)?,
+            pin: icon("pv-pin", PIN)?,
         })
     }
 

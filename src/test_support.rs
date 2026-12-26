@@ -1,5 +1,5 @@
-//! Helpers the unit tests share: pixels, sizes, a sample image, scratch folders, stub clipboard servers,
-//! a fake executable.
+//! Helpers the unit tests share: pixels, sizes, a sample image, a wheel event, scratch folders, stub
+//! clipboard servers, a fake executable.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -25,6 +25,18 @@ pub fn rect(a: (u32, u32), b: (u32, u32)) -> PixelRect {
 /// A size; a test that asks for an empty one is wrong, so it panics.
 pub fn size(width: u32, height: u32) -> Size {
     Size::new(width, height).unwrap_or_else(|| panic!("empty test size {width}x{height}"))
+}
+
+/// The event of `notches` wheel notches, up when positive.
+pub fn wheel_notches(notches: f32) -> eframe::egui::Event {
+    use eframe::egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, vec2};
+    Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta: vec2(0.0, notches),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: MouseWheelSource::Wheel,
+    }
 }
 
 /// A 4x3 image whose pixel (x, y) is `[x, y, 10 * y + x]`.

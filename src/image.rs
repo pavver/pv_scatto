@@ -1,6 +1,6 @@
 //! The opaque RGB image every capture becomes: what the frozen screen shows and what is saved.
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, anyhow, ensure};
 
 use crate::geometry::{Pixel, PixelRect, Size};
 
@@ -42,6 +42,45 @@ impl RgbImage {
         }
         let at = self.offset(p.x, p.y);
         Some([self.rgb[at], self.rgb[at + 1], self.rgb[at + 2]])
+    }
+
+    /// This image scaled down so its longer side is at most `side` pixels, each pixel the average
+    /// of the pixels it covers, as for a thumbnail; a smaller image stays as it is.
+    pub fn shrunk(&self, side: u32) -> Result<RgbImage> {
+        let image = self;
+        let size = image.size();
+        let longer = size.width().max(size.height());
+        if longer <= side {
+            return Ok(image.clone());
+        }
+        let scaled = |n: u32| (u64::from(n) * u64::from(side) / u64::from(longer)).max(1) as u32;
+        let (width, height) = (scaled(size.width()), scaled(size.height()));
+        // Every side shrinks or stays (`from >= to`), so each span holds at least one pixel.
+        let span = |i: u32, to: u32, from: u32| {
+            let edge = |i: u32| (u64::from(i) * u64::from(from) / u64::from(to)) as u32;
+            edge(i)..edge(i + 1)
+        };
+        let source = image.rgb();
+        let mut rgb = Vec::with_capacity(3 * width as usize * height as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let mut sum = [0u64; 3];
+                let mut count = 0u64;
+                for sy in span(y, height, size.height()) {
+                    for sx in span(x, width, size.width()) {
+                        let at = 3 * (sy as usize * size.width() as usize + sx as usize);
+                        for (total, channel) in sum.iter_mut().zip(&source[at..at + 3]) {
+                            *total += u64::from(*channel);
+                        }
+                        count += 1;
+                    }
+                }
+                rgb.extend(sum.map(|total| (total / count) as u8));
+            }
+        }
+        let size =
+            Size::new(width, height).ok_or_else(|| anyhow!("a scaled image has no pixels"))?;
+        RgbImage::new(size, rgb)
     }
 
     /// The pixels inside `rect`, copied exactly. Fails when `rect` reaches outside the image.
@@ -110,6 +149,36 @@ mod tests {
     fn crop_outside_the_image_fails() -> Result<()> {
         let rect = rect((2, 1), (4, 2));
         assert!(counting().crop(rect).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn shrinking_averages_rows_as_well_as_columns() -> Result<()> {
+        let rgb = [0u8, 0, 100, 100].iter().flat_map(|&v| [v, v, v]).collect();
+        let image = RgbImage::new(size(2, 2), rgb)?;
+        assert_eq!(image.shrunk(1)?.rgb(), [50, 50, 50]);
+        Ok(())
+    }
+
+    #[test]
+    fn shrinking_averages_each_span_of_a_gradient() -> Result<()> {
+        let rgb = [0u8, 10, 20, 30].iter().flat_map(|&v| [v, v, v]).collect();
+        let image = RgbImage::new(size(4, 1), rgb)?;
+        assert_eq!(image.shrunk(2)?.rgb(), [5, 5, 5, 25, 25, 25]);
+        Ok(())
+    }
+
+    #[test]
+    fn shrinking_averages_the_pixels_it_covers() -> Result<()> {
+        // 4x2: a dark left half and a light right half.
+        let rgb = (0..8).flat_map(|i| if i % 4 < 2 { [0, 0, 0] } else { [200, 100, 50] });
+        let image = RgbImage::new(size(4, 2), rgb.collect())?;
+        let small = image.shrunk(2)?;
+        assert_eq!(small.size(), size(2, 1));
+        assert_eq!(small.rgb(), [0, 0, 0, 200, 100, 50]);
+        assert_eq!(image.shrunk(4)?, image);
+        let tall = RgbImage::new(size(1, 9), vec![9; 27])?;
+        assert_eq!(tall.shrunk(3)?.size(), size(1, 3));
         Ok(())
     }
 }

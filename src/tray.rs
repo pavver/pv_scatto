@@ -2,9 +2,7 @@
 //! settings and the screenshot folder, plus the global shortcuts. Only one runs per session, and
 //! it restarts itself when its executable is upgraded. Captures run through the [`Launcher`].
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
@@ -14,17 +12,18 @@ use ksni::menu::{RadioGroup, RadioItem, StandardItem, Submenu};
 use ksni::{Icon, MenuItem};
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
-use crate::export::AfterCapture;
+use crate::detached;
+use crate::export::{AfterCapture, EDIT_STDIN};
 use crate::geometry::Size;
 use crate::icon::{self, TRAY_ICON};
 use crate::install::APP_ID;
 use crate::launcher::{Launcher, show_failure};
-use crate::mode::{FIXED_SIZE, Mode, Scroll, Whole};
+use crate::mode::{FIXED_SIZE, Mode, Scroll, Task, Tool, Whole};
 use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
-use crate::portal::{Choose, choose_png};
 use crate::settings::{self, Settings};
 use crate::shortcuts;
+use crate::tools::{history, pin};
 use crate::upgrade;
 
 /// The delays the menu offers, in seconds; the first is no delay.
@@ -48,11 +47,12 @@ struct Tray {
 }
 
 impl Tray {
-    fn capture_item(mode: Mode) -> MenuItem<Self> {
+    fn capture_item(task: impl Into<Task>) -> MenuItem<Self> {
+        let task = task.into();
         StandardItem {
-            label: mode.label(),
+            label: task.label(),
             activate: Box::new(move |tray: &mut Self, _| {
-                tray.launcher.start(mode);
+                tray.launcher.start(task);
             }),
             ..Default::default()
         }
@@ -64,6 +64,40 @@ impl Tray {
         StandardItem {
             label: format!("{label} (planned)"),
             enabled: false,
+            ..Default::default()
+        }
+        .into()
+    }
+
+    /// The screen tools: the frozen-screen ones run like a capture, a pin and the history open
+    /// windows of their own.
+    fn tools_menu() -> MenuItem<Self> {
+        let window = |label: &str, open: fn(&Self)| -> MenuItem<Self> {
+            StandardItem {
+                label: label.to_owned(),
+                activate: Box::new(move |tray: &mut Self, _| open(tray)),
+                ..Default::default()
+            }
+            .into()
+        };
+        let tools = Tool::ALL.map(Self::capture_item);
+        Submenu {
+            label: "Screen tools".to_owned(),
+            submenu: tools
+                .into_iter()
+                .chain([
+                    window("Pin an image to the screen...", |tray| {
+                        detached::open_chosen(
+                            tray.exe.clone(),
+                            pin::WORD,
+                            "Pin an image to the screen",
+                        );
+                    }),
+                    window("Capture history", |tray| {
+                        detached::launch(&tray.exe, &[history::WORD], "the capture history");
+                    }),
+                ])
+                .collect(),
             ..Default::default()
         }
         .into()
@@ -243,18 +277,25 @@ impl ksni::Tray for Tray {
             Self::fixed_menu(),
             Self::capture_item(Mode::Repeat),
             Self::planned_item("Record the screen"),
+            Self::tools_menu(),
             MenuItem::Separator,
             self.delay_menu(),
             self.settings_menu(),
             StandardItem {
                 label: "Open an image in the editor...".to_owned(),
-                activate: Box::new(|tray: &mut Self, _| open_in_editor(tray.exe.clone())),
+                activate: Box::new(|tray: &mut Self, _| {
+                    detached::open_chosen(
+                        tray.exe.clone(),
+                        EDIT_STDIN[0],
+                        "Open an image in the editor",
+                    );
+                }),
                 ..Default::default()
             }
             .into(),
             StandardItem {
                 label: "Open the screenshot folder".to_owned(),
-                activate: Box::new(|tray: &mut Self, _| open_folder(&tray.folder)),
+                activate: Box::new(|tray: &mut Self, _| detached::open_folder(&tray.folder)),
                 ..Default::default()
             }
             .into(),
@@ -272,52 +313,6 @@ impl ksni::Tray for Tray {
             .into(),
         ]
     }
-}
-
-/// Opens `folder` in the file manager, creating it first.
-fn open_folder(folder: &Path) {
-    let opened = std::fs::create_dir_all(folder)
-        .with_context(|| format!("cannot create {}", folder.display()))
-        .and_then(|()| {
-            Command::new("xdg-open")
-                .arg(folder)
-                .spawn()
-                .context("cannot run xdg-open")
-        });
-    match opened {
-        // Reap it so it does not stay a zombie.
-        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-        Err(error) => show_failure("Cannot open the screenshot folder", &format!("{error:#}")),
-    }
-}
-
-/// Asks for a PNG through the portal's file chooser, off the tray's thread, and opens it in an
-/// editor of its own; says why when that cannot start (the editor shows its own failures).
-fn open_in_editor(exe: PathBuf) {
-    std::thread::spawn(move || {
-        let opened = choose_png(Choose::Open, "Open an image in the editor")
-            .and_then(|chosen| chosen.map(|file| edit_file(&exe, &file)).transpose());
-        match opened {
-            Ok(Some(mut editor)) => {
-                if let Err(error) = editor.wait() {
-                    show_failure("The editor was lost", &format!("{error:#}"));
-                }
-            }
-            Ok(None) => {}
-            Err(error) => show_failure("Cannot open the image", &format!("{error:#}")),
-        }
-    });
-}
-
-/// Starts `exe edit <file>` in its own process group, so it outlives a tray restart.
-fn edit_file(exe: &Path, file: &Path) -> Result<Child> {
-    Command::new(exe)
-        .arg("edit")
-        .arg(file)
-        .stdin(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .with_context(|| format!("cannot run {}", exe.display()))
 }
 
 /// The D-Bus name the running tray holds, so a second one knows it is there.
@@ -455,6 +450,9 @@ mod tests {
             format!("Capture a fixed-size region > {fixed}"),
             "Repeat the last capture".to_owned(),
             "~Record the screen (planned)".to_owned(),
+            "Screen tools > Pick a screen colour | Measure on the screen | Magnify the screen \
+             | Pin an image to the screen... | Capture history"
+                .to_owned(),
             "-".to_owned(),
             "Delay > No delay, 3 seconds, 5 seconds*, 10 seconds".to_owned(),
             "Settings > After capture: open the editor*, After capture: save and copy | - \
@@ -467,20 +465,6 @@ mod tests {
             "Quit".to_owned(),
         ];
         assert_eq!(describe(&ksni::Tray::menu(&tray)), want);
-        std::fs::remove_dir_all(&dir)?;
-        Ok(())
-    }
-
-    #[test]
-    fn a_chosen_image_opens_in_an_editor_of_its_own() -> Result<()> {
-        let dir = scratch("tray-edit")?;
-        std::fs::create_dir_all(&dir)?;
-        let exe = fake_pv_scatto(&dir)?;
-        let status = edit_file(&exe, Path::new("/x/my shot.png"))?.wait()?;
-        assert!(status.success());
-        let recorded = std::fs::read_to_string(dir.join("args"))?;
-        assert_eq!(recorded, "edit /x/my shot.png\n");
-        assert!(edit_file(&dir.join("missing"), Path::new("/x/a.png")).is_err());
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
@@ -507,6 +491,44 @@ mod tests {
         }
         let recorded = std::fs::read_to_string(dir.join("args"))?;
         assert_eq!(recorded, "fixed 800 600\n");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_screen_tool_entry_starts_its_tool() -> Result<()> {
+        let dir = scratch("tray-tool")?;
+        std::fs::create_dir_all(&dir)?;
+        let launcher = recording_launcher(&dir)?;
+        launcher.set_delay(3);
+        let mut tray = tray(&launcher, &dir);
+        let menu = ksni::Tray::menu(&tray);
+        let Some(MenuItem::Submenu(tools)) = menu.get(10) else {
+            return Err(anyhow!("no screen tools submenu"));
+        };
+        let Some(MenuItem::Standard(item)) = tools.submenu.get(1) else {
+            return Err(anyhow!("no ruler entry"));
+        };
+        (item.activate)(&mut tray, None);
+        for _ in 0..500 {
+            if !launcher.busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("args"))?, "ruler\n");
+        std::fs::remove_file(dir.join("args"))?;
+        let Some(MenuItem::Standard(history)) = tools.submenu.get(4) else {
+            return Err(anyhow!("no history entry"));
+        };
+        (history.activate)(&mut tray, None);
+        for _ in 0..500 {
+            if std::fs::read_to_string(dir.join("args")).is_ok_and(|args| args.ends_with('\n')) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("args"))?, "history\n");
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

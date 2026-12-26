@@ -11,9 +11,9 @@ use pv_scatto::editor_window::{self, session::Opened, session::Outputs};
 use pv_scatto::export::{Delivered, Export};
 use pv_scatto::geometry::Size;
 use pv_scatto::launcher::show_failure;
-use pv_scatto::mode::{Mode, Scroll, Whole};
+use pv_scatto::mode::{Mode, Scroll, Tool, Whole};
 use pv_scatto::overlay::Outcome;
-use pv_scatto::{capture, clipboard, handoff, install, save, settings, tray};
+use pv_scatto::{capture, clipboard, handoff, install, save, settings, tools, tray};
 
 #[derive(Parser)]
 #[command(
@@ -43,18 +43,32 @@ enum Command {
     Tray,
     #[command(flatten)]
     Capture(Capture),
+    #[command(flatten)]
+    Tool(Tool),
     /// Open a PNG image or a pv_scatto project (.pvs.png) in the editor; `-` reads a PNG from
     /// stdin, as a capture hands it over.
     Edit {
         #[arg(value_name = "FILE")]
         file: PathBuf,
     },
+    /// Pin a PNG image to the screen in a small window of its own; `-` reads a PNG from stdin,
+    /// as the editor hands it over.
+    Pin {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
+    /// List recent captures in the screenshot folder: open, copy or move them to the trash.
+    History,
     /// Install the desktop entry (needed for global shortcuts) and start the tray with the
     /// session.
     Install,
-    /// Internal: serve a PNG read from stdin on the clipboard until another client takes it.
+    /// Internal: serve a PNG (or with --text, text) read from stdin on the clipboard until
+    /// another client takes it.
     #[command(name = clipboard::SERVE_COMMAND, hide = true)]
-    ServeClipboard,
+    ServeClipboard {
+        #[arg(long)]
+        text: bool,
+    },
 }
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
@@ -127,8 +141,14 @@ fn run(command: Command) -> Result<()> {
             take(mode, delay)
         }
         Command::Edit { file } => edit(&file),
+        Command::Pin { file } => pin(&file),
+        Command::History => tools::history::run(save::screenshot_dir()?, exe()?),
         Command::Install => install_entries(),
-        Command::ServeClipboard => clipboard::serve_from_stdin(),
+        Command::Tool(tool) => tools::run(tool, &exe()?, &settings::settings_file()?),
+        Command::ServeClipboard { text } => clipboard::serve_from_stdin(match text {
+            true => clipboard::Kind::Text,
+            false => clipboard::Kind::Png,
+        }),
     }
 }
 
@@ -152,12 +172,6 @@ fn take(mode: Mode, delay: u32) -> Result<()> {
 
 /// Opens the editor on `file`, or on the capture on stdin when it is `-`.
 fn edit(file: &Path) -> Result<()> {
-    let outputs = || -> Result<Outputs> {
-        Ok(Outputs {
-            folder: save::screenshot_dir()?,
-            server: exe()?,
-        })
-    };
     // The editor runs detached from the tray or the capture that started it, where nobody reads
     // its errors, so it shows them in a notification; only what fails before it answers a capture
     // goes back in the reply, and the capture shows it.
@@ -176,6 +190,31 @@ fn edit(file: &Path) -> Result<()> {
     handoff::reply(&taken)?;
     let (opened, outputs) = taken?;
     editor_window::run(opened, outputs).map_err(say)
+}
+
+/// Pins `file`, or the PNG on stdin when it is `-`; like the editor, it says what fails in a
+/// notification, and what fails before it shows also in its reply.
+fn pin(file: &Path) -> Result<()> {
+    let say = |error: anyhow::Error| {
+        show_failure("Cannot pin the image", &format!("{error:#}"));
+        error
+    };
+    let image = if file == Path::new("-") {
+        let taken = handoff::read_input(std::io::stdin()).and_then(|png| save::decode_png(&png));
+        handoff::reply(&taken)?;
+        taken?
+    } else {
+        save::read_png(file).map_err(say)?
+    };
+    tools::pin::run(image, outputs()?).map_err(say)
+}
+
+/// Where a window saves and copies: the screenshot folder and this executable.
+fn outputs() -> Result<Outputs> {
+    Ok(Outputs {
+        folder: save::screenshot_dir()?,
+        server: exe()?,
+    })
 }
 
 fn install_entries() -> Result<()> {
@@ -232,6 +271,39 @@ mod tests {
         assert_eq!(
             parse(&["region"])?,
             Some(Command::Capture(Capture::Region(Delay { delay: 0 })))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn every_tool_parses_back_from_its_own_word() -> Result<()> {
+        for tool in Tool::ALL {
+            assert_eq!(parse(&[tool.word()])?, Some(Command::Tool(tool)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_window_words_the_tray_starts_are_subcommands() -> Result<()> {
+        assert_eq!(
+            parse(&[tools::pin::WORD, "-"])?,
+            Some(Command::Pin {
+                file: PathBuf::from("-")
+            })
+        );
+        assert_eq!(parse(&[tools::history::WORD])?, Some(Command::History));
+        Ok(())
+    }
+
+    #[test]
+    fn the_clipboard_server_serves_text_only_when_told() -> Result<()> {
+        assert_eq!(
+            parse(&["serve-clipboard"])?,
+            Some(Command::ServeClipboard { text: false })
+        );
+        assert_eq!(
+            parse(&["serve-clipboard", "--text"])?,
+            Some(Command::ServeClipboard { text: true })
         );
         Ok(())
     }

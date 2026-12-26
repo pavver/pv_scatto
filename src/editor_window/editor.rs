@@ -240,6 +240,7 @@ impl Editor {
             Command::SaveAs => self.save_as_asked = true,
             Command::SaveProject => self.save_project(),
             Command::Copy => self.copy(),
+            Command::Pin => self.pin(),
         }
     }
 
@@ -326,6 +327,14 @@ impl Editor {
         match self.session.copy(&self.fonts) {
             Ok(()) => self.tell("Copied to the clipboard".to_owned()),
             Err(error) => self.fail("Cannot copy", &error),
+        }
+    }
+
+    fn pin(&mut self) {
+        self.finish_typing();
+        match self.session.pin(&self.fonts) {
+            Ok(()) => self.tell("Pinned to the screen".to_owned()),
+            Err(error) => self.fail("Cannot pin", &error),
         }
     }
 
@@ -586,6 +595,15 @@ mod tests {
         editor.run(Command::SaveAs);
         assert!(editor.save_as_asked);
         std::fs::remove_dir_all(crate::test_support::scratch_path("editor-save"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn pin_hands_the_image_over_and_says_so_without_keeping_the_capture() -> Result<()> {
+        let mut editor = editor("editor-pin")?;
+        editor.run(Command::Pin);
+        assert_eq!(editor.toasts.open().len(), 1);
+        assert!(editor.session.would_lose(), "a pin is not a saved copy");
         Ok(())
     }
 }

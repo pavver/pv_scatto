@@ -10,6 +10,7 @@ use operator_ui_egui::core::text::galley;
 use operator_ui_egui::core::typography::{TextStyle, Type};
 use operator_ui_egui::core::units::{BORDER, dim, du};
 
+use crate::colour::Notation;
 use crate::geometry::{Pixel, PixelRect, Size};
 use crate::image::RgbImage;
 
@@ -19,10 +20,25 @@ use super::layout::far_corner;
 /// Pixels across the zoomed square; odd, so one cell sits in the middle.
 pub const CELLS: u32 = 15;
 
-/// The part of the image the magnifier shows around `center`: the pixels that exist, and the
-/// column and row of the first one in the grid. Near the image border part of the grid is empty.
-pub fn window(center: Pixel, image: Size) -> (PixelRect, (u32, u32)) {
-    let half = CELLS / 2;
+/// A square of zoomed pixels: how many across, an odd number so one sits in the middle, and the
+/// points each takes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid {
+    pub cells: u32,
+    pub cell: f32,
+}
+
+/// The magnifier's own grid.
+const GRID: Grid = Grid {
+    cells: CELLS,
+    cell: CELL,
+};
+
+/// The part of the image a grid `cells` across shows around `center`: the pixels that exist, and
+/// the column and row of the first one in the grid. Near the image border part of the grid is
+/// empty.
+pub fn window(center: Pixel, image: Size, cells: u32) -> (PixelRect, (u32, u32)) {
+    let half = cells / 2;
     let start = |c: u32| c.saturating_sub(half);
     let end = |c: u32, pixels: u32| (c + half).min(pixels - 1);
     let first = |c: u32| half.saturating_sub(c);
@@ -40,10 +56,11 @@ pub fn window(center: Pixel, image: Size) -> (PixelRect, (u32, u32)) {
 }
 
 /// The three lines under the zoomed square: position, HEX colour, RGB colour.
-pub fn readout(at: Pixel, [r, g, b]: [u8; 3]) -> [String; 3] {
+pub fn readout(at: Pixel, rgb: [u8; 3]) -> [String; 3] {
+    let [r, g, b] = rgb;
     [
         format!("{}, {}", at.x, at.y),
-        format!("#{r:02X}{g:02X}{b:02X}"),
+        Notation::Hex.text(rgb),
         format!("RGB {r}, {g}, {b}"),
     ]
 }
@@ -79,7 +96,7 @@ pub fn paint(ui: &Ui, painter: &Painter, zoom: &Zoom<'_>, pointer: Pos2, theme: 
     painter.rect_filled(panel.outer, 0.0, palette.surface);
     paint_raised_outline(painter, panel.outer, &palette);
     painter.rect_filled(panel.grid, 0.0, palette.background);
-    let (target, uv) = zoom_rects(panel.grid, zoom.at, zoom.image.size());
+    let (target, uv) = zoom_rects(panel.grid, zoom.at, zoom.image.size(), GRID);
     painter.image(zoom.texture, target, uv, Color32::WHITE);
     zoom.crosshair.paint(painter, panel.grid);
     for (line, at) in lines.into_iter().zip(panel.lines) {
@@ -116,13 +133,13 @@ fn panel_layout(pointer: Pos2, heights: [f32; 3], bounds: Rect) -> Panel {
     Panel { outer, grid, lines }
 }
 
-/// Where the pixels around `at` go in `grid`, each a `CELL` square, and which part of the
+/// Where the pixels around `at` go in the square `area` of a `grid`, and which part of the
 /// full-size texture of an `image` they are, in texture coordinates.
-fn zoom_rects(grid: Rect, at: Pixel, image: Size) -> (Rect, Rect) {
-    let (shown, (column, row)) = window(at, image);
-    let cells = |n: u32| n as f32 * CELL;
+pub fn zoom_rects(area: Rect, at: Pixel, image: Size, grid: Grid) -> (Rect, Rect) {
+    let (shown, (column, row)) = window(at, image, grid.cells);
+    let cells = |n: u32| n as f32 * grid.cell;
     let target = Rect::from_min_size(
-        grid.min + vec2(cells(column), cells(row)),
+        area.min + vec2(cells(column), cells(row)),
         vec2(cells(shown.width()), cells(shown.height())),
     );
     let (w, h) = (image.width() as f32, image.height() as f32);
@@ -249,21 +266,21 @@ mod tests {
 
     #[test]
     fn the_window_is_centred_on_the_pointer_pixel() {
-        let (shown, first) = window(px(50, 25), image());
+        let (shown, first) = window(px(50, 25), image(), CELLS);
         assert_eq!(shown, PixelRect::spanning(px(43, 18), px(57, 32)));
         assert_eq!(first, (0, 0));
     }
 
     #[test]
     fn the_window_is_clipped_at_the_top_left_and_starts_later_in_the_grid() {
-        let (shown, first) = window(px(2, 0), image());
+        let (shown, first) = window(px(2, 0), image(), CELLS);
         assert_eq!(shown, PixelRect::spanning(px(0, 0), px(9, 7)));
         assert_eq!(first, (5, 7));
     }
 
     #[test]
     fn the_window_is_clipped_at_the_bottom_right() {
-        let (shown, first) = window(px(99, 49), image());
+        let (shown, first) = window(px(99, 49), image(), CELLS);
         assert_eq!(shown, PixelRect::spanning(px(92, 42), px(99, 49)));
         assert_eq!(first, (0, 0));
     }
@@ -312,14 +329,14 @@ mod tests {
 
     #[test]
     fn the_zoom_fills_the_grid_from_the_matching_part_of_the_texture() {
-        let (target, uv) = zoom_rects(grid(), px(50, 25), image());
+        let (target, uv) = zoom_rects(grid(), px(50, 25), image(), GRID);
         assert_eq!(target, grid());
         assert_eq!(uv, Rect::from_min_max(pos2(0.43, 0.36), pos2(0.58, 0.66)));
     }
 
     #[test]
     fn near_the_image_corner_the_zoom_starts_later_in_the_grid() {
-        let (target, uv) = zoom_rects(grid(), px(2, 0), image());
+        let (target, uv) = zoom_rects(grid(), px(2, 0), image(), GRID);
         assert_eq!(
             target,
             Rect::from_min_size(pos2(90.0, 132.0), vec2(160.0, 128.0))

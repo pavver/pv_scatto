@@ -1,4 +1,5 @@
-//! Putting a PNG on the Wayland clipboard so it can still be pasted after pv_scatto closes.
+//! Putting a PNG, or a line of text such as a picked colour, on the Wayland clipboard so it can
+//! still be pasted after pv_scatto closes.
 //!
 //! On Wayland the owner of the clipboard serves its data on request, so the data dies with the
 //! process. [`hand_off`] starts pv_scatto again as a detached `serve-clipboard` child (see
@@ -19,22 +20,67 @@ use crate::handoff;
 
 /// The hidden subcommand that runs [`serve_from_stdin`].
 pub const SERVE_COMMAND: &str = "serve-clipboard";
+/// The flag of [`SERVE_COMMAND`] that serves text instead of a PNG.
+pub const TEXT_FLAG: &str = "--text";
 /// The MIME type the PNG is offered as.
 const PNG_MIME: &str = "image/png";
-/// How long the child waits for its PNG to be pasteable before it gives up.
+
+/// What the clipboard is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Png,
+    /// UTF-8 text, offered as every text type.
+    Text,
+}
+
+impl Kind {
+    /// The `pv_scatto` arguments of the child that serves this kind.
+    fn serve_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Png => &[SERVE_COMMAND],
+            Self::Text => &[SERVE_COMMAND, TEXT_FLAG],
+        }
+    }
+
+    fn offered(self) -> MimeType {
+        match self {
+            Self::Png => MimeType::Specific(PNG_MIME.to_owned()),
+            Self::Text => MimeType::Text,
+        }
+    }
+
+    fn asked(self) -> paste::MimeType<'static> {
+        match self {
+            Self::Png => paste::MimeType::Specific(PNG_MIME),
+            Self::Text => paste::MimeType::Text,
+        }
+    }
+}
+/// How long the child waits for what it serves to be pasteable before it gives up.
 const OFFER_PATIENCE: Duration = Duration::from_secs(2);
 
 /// Offers `png` on the clipboard from a detached child process running `server` (pv_scatto
 /// itself) and returns once the child owns the clipboard.
 pub fn hand_off(server: &Path, png: &[u8]) -> Result<()> {
-    handoff::hand_off(server, &[SERVE_COMMAND], "clipboard", png)
+    handoff::hand_off(server, Kind::Png.serve_args(), "clipboard", png)
 }
 
-/// The child side: reads a PNG from stdin, takes the clipboard, says on stdout once the
-/// compositor offers the PNG, then serves paste requests until another client takes the clipboard.
-pub fn serve_from_stdin() -> Result<()> {
-    let png = handoff::read_input(std::io::stdin())?;
-    let serving = offer(png);
+/// Offers `text` on the clipboard as [`hand_off`] offers a PNG.
+pub fn hand_off_text(server: &Path, text: &str) -> Result<()> {
+    handoff::hand_off(
+        server,
+        Kind::Text.serve_args(),
+        "clipboard",
+        text.as_bytes(),
+    )
+}
+
+/// The child side: reads the bytes of `kind` from stdin, takes the clipboard, says on stdout once
+/// the compositor offers them, then serves paste requests until another client takes the
+/// clipboard.
+pub fn serve_from_stdin(kind: Kind) -> Result<()> {
+    let bytes = handoff::read_input(std::io::stdin())?;
+    let serving = offer(kind, bytes);
     handoff::reply(&serving)?;
     match serving?.join() {
         Ok(served) => served.context("serving the clipboard failed"),
@@ -42,24 +88,25 @@ pub fn serve_from_stdin() -> Result<()> {
     }
 }
 
-/// Takes the clipboard for `png`, serves it on a thread, and returns that thread once a paste
-/// from another connection gets the same bytes back, so the selection has reached the compositor.
-fn offer(png: Vec<u8>) -> Result<JoinHandle<Result<(), CopyError>>> {
+/// Takes the clipboard for `bytes` of `kind`, serves them on a thread, and returns that thread
+/// once a paste from another connection gets the same bytes back, so the selection has reached
+/// the compositor.
+fn offer(kind: Kind, bytes: Vec<u8>) -> Result<JoinHandle<Result<(), CopyError>>> {
     let mut options = Options::new();
     options.foreground(true);
     let copy = options
         .prepare_copy(
-            Source::Bytes(png.clone().into_boxed_slice()),
-            MimeType::Specific(PNG_MIME.to_owned()),
+            Source::Bytes(bytes.clone().into_boxed_slice()),
+            kind.offered(),
         )
         .context("cannot take the Wayland clipboard")?;
     let serving = std::thread::spawn(move || copy.serve());
     let waiting = Waiting {
         stopped: &|| serving.is_finished(),
-        paste: &pasted,
+        paste: &|| pasted(kind),
         patience: OFFER_PATIENCE,
     };
-    wait_pasteable(&waiting, &png)?;
+    wait_pasteable(&waiting, &bytes)?;
     Ok(serving)
 }
 
@@ -93,14 +140,10 @@ fn wait_pasteable(waiting: &Waiting<'_>, png: &[u8]) -> Result<()> {
     }
 }
 
-/// The clipboard's `image/png` bytes, read on a connection of its own; `None` while there are none.
-fn pasted() -> Option<Vec<u8>> {
-    let (mut pipe, _) = get_contents(
-        ClipboardType::Regular,
-        Seat::Unspecified,
-        paste::MimeType::Specific(PNG_MIME),
-    )
-    .ok()?;
+/// The clipboard's bytes of `kind`, read on a connection of its own; `None` while there are none.
+fn pasted(kind: Kind) -> Option<Vec<u8>> {
+    let (mut pipe, _) =
+        get_contents(ClipboardType::Regular, Seat::Unspecified, kind.asked()).ok()?;
     let mut bytes = Vec::new();
     pipe.read_to_end(&mut bytes).ok().map(|_| bytes)
 }
@@ -114,6 +157,23 @@ mod tests {
     #[test]
     fn hand_off_returns_once_the_server_has_the_image() -> Result<()> {
         hand_off(&stub_server(Stub::Exact)?, STUB_INPUT)
+    }
+
+    #[test]
+    fn text_goes_to_the_server_and_its_failure_comes_back() -> Result<()> {
+        hand_off_text(
+            &stub_server(Stub::Exact)?,
+            &String::from_utf8_lossy(STUB_INPUT),
+        )?;
+        let error = hand_off_text(&stub_server(Stub::Fails)?, "#0AABFF").err();
+        assert_eq!(error.map(|e| e.to_string()), Some("boom".to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn text_is_served_by_a_child_told_it_is_text() {
+        assert_eq!(Kind::Png.serve_args(), [SERVE_COMMAND]);
+        assert_eq!(Kind::Text.serve_args(), [SERVE_COMMAND, "--text"]);
     }
 
     fn waiting<'a>(

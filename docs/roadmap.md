@@ -119,24 +119,24 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | File name templates: date, time, counter reset per day, random characters, user and host name | M1 | ⬜ |
 | Formats: PNG, JPEG (quality, subsampling), WebP, BMP, GIF, TIFF, PDF | M1 (PNG, JPEG, WebP), M5 (rest) | ⬜ |
 | Open in the editor, or skip the editor and go straight to drawing | M1 | 🔬 (`after_capture = editor` (default) or `save`; tray Settings) |
-| Pin to screen (always-on-top floating capture) | M4 | ⬜ |
+| Pin to screen (always-on-top floating capture) | M4 | 🔬 (`pv_scatto pin FILE`, editor toolbar, tray: move, zoom, opacity, Copy/Save/Edit menu; Plasma on Wayland keeps it on top only with a KWin window rule) |
 | Open with an external program ("Edit with" list) | M3 | ⬜ |
 | Print: preview, header and footer, copies, split long images over pages, batch | M5 | ⬜ |
 | Several captures into one PDF; page size, margins, quality | M5 | ⬜ |
 | Upload: FTP/SFTP or a custom upload command, keep a local copy | M5 | ⬜ |
 | Email: attach to a new message through the mail client (`xdg-email`) | M5 | ⬜ |
 | Word, Excel, PowerPoint, OneNote | ➖ | Windows Office integrations; LibreOffice users can paste from the clipboard |
-| Capture history with search (**new**) | M4 | ⬜ |
+| Capture history with search (**new**) | M4 | 🔬 (`pv_scatto history`: newest 100 PNGs with thumbnails, open, copy, move to the trash; search ⬜) |
 
 ## 7. Screen tools
 
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
 | Magnifier in the selection overlay | M1 | 🔬 (15x15 pixels at 16 points each, in the screen corner farthest from the pointer, with HEX, RGB and pointer coordinates) |
-| Screen magnifier as a standalone tool: zoom levels, smooth, negative, arrow-key panning | M4 | ⬜ |
-| Screen colour picker: zoom, RGB, HEX and decimal formats, custom prefix and suffix, copy to clipboard | M4 | ⬜ (the overlay picker is in M1) |
+| Screen magnifier as a standalone tool: zoom levels, smooth, negative, arrow-key panning | M4 | 🔬 (`pv_scatto magnify`: a lens over the frozen screen, 2x to 16x; live, smooth, negative, panning ⬜) |
+| Screen colour picker: zoom, RGB, HEX and decimal formats, custom prefix and suffix, copy to clipboard | M4 | 🔬 (`pv_scatto pick-color`: HEX, RGB, HSL text to the clipboard and a notification; decimal, prefix, suffix ⬜) |
 | Eye dropper in every colour dialog | M3 | ⬜ |
-| Screen ruler: horizontal and vertical, pixels or calibrated units, protractor | M4 | ⬜ |
+| Screen ruler: horizontal and vertical, pixels or calibrated units, protractor | M4 | 🔬 (`pv_scatto ruler`: drag in any direction, width, height, length, angle; Shift levels; calibrated units ⬜) |
 | Screen crosshair with magnifier | M4 | ⬜ |
 | Screen focus: dim everything except a region | M4 | ⬜ |
 | Multi-monitor and HiDPI | M1 | 🔬 (one 1x monitor tested) |

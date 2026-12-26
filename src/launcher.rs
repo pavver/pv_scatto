@@ -1,6 +1,8 @@
-//! The launcher of capture processes, which the tray menu and the global shortcuts share.
+//! The launcher of capture processes, which the tray menu and the global shortcuts share; the
+//! screen tools over the frozen monitor (colour picker, ruler, magnifier) run the same way and
+//! count as captures here.
 //!
-//! Each capture runs as a child `pv_scatto <mode>` process: winit lets a process open its event
+//! Each capture runs as a child `pv_scatto <mode>` (or `<tool>`) process: winit lets a process open its event
 //! loop only once, so the overlay cannot run twice inside the tray, and a crashed capture leaves
 //! the tray running. One capture runs at a time: a new request stops the running one and starts.
 //!
@@ -21,13 +23,13 @@ use std::thread::JoinHandle;
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::mode::Mode;
+use crate::mode::{Mode, Task};
 use crate::notify;
 
-/// The `pv_scatto` arguments of a capture of `mode` after `delay` seconds.
-fn capture_args(mode: Mode, delay: u32) -> Vec<String> {
-    let mut args = mode.args();
-    if delay > 0 {
+/// The `pv_scatto` arguments of `task`, a capture after `delay` seconds; a tool takes no delay.
+fn capture_args(task: Task, delay: u32) -> Vec<String> {
+    let mut args = task.args();
+    if delay > 0 && matches!(task, Task::Capture(_)) {
         args.extend(["--delay".to_owned(), delay.to_string()]);
     }
     args
@@ -43,6 +45,14 @@ fn failure_reason(status: ExitStatus, stderr: &[u8]) -> String {
         .map_or_else(|| format!("pv_scatto ended with {status}"), str::to_owned)
 }
 
+/// The title of the notification that `task` failed.
+fn failure_title(task: Task) -> &'static str {
+    match task {
+        Task::Capture(_) => "Capture failed",
+        Task::Tool(_) => "The screen tool failed",
+    }
+}
+
 /// Shows that `what` failed and why as a notification, or on stderr when even that fails.
 pub fn show_failure(what: &str, reason: &str) {
     if let Err(error) = notify::failure(what, reason) {
@@ -50,16 +60,16 @@ pub fn show_failure(what: &str, reason: &str) {
     }
 }
 
-/// Whether a capture of `mode` takes requests to finish early on its stdin.
-fn finishes_on_request(mode: Mode) -> bool {
-    matches!(mode, Mode::Scroll(_))
+/// Whether `task` takes requests to finish early on its stdin: a scrolling capture does.
+fn finishes_on_request(task: Task) -> bool {
+    matches!(task, Task::Capture(Mode::Scroll(_)))
 }
 
-/// A capture to start: its number, its mode, its arguments, and the running capture it replaces.
+/// A capture to start: its number, its task, its arguments, and the running capture it replaces.
 #[derive(Debug, PartialEq, Eq)]
 struct Plan {
     id: u64,
-    mode: Mode,
+    task: Task,
     args: Vec<String>,
     replaces: Option<u64>,
 }
@@ -72,11 +82,11 @@ enum Request {
     Finish(u64),
 }
 
-/// The running capture: its number and mode.
+/// The running capture: its number and task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Running {
     id: u64,
-    mode: Mode,
+    task: Task,
 }
 
 /// The delay for the next captures, the running one, and whether captures are closed for good
@@ -90,28 +100,29 @@ struct Launch {
 }
 
 impl Launch {
-    /// What a request for `mode` does: finish a running scrolling capture when it asks for
-    /// another, or else plan a capture of `mode`, which now counts as the running one, replacing
-    /// any other. None once closed.
-    fn begin(&mut self, mode: Mode) -> Option<Request> {
+    /// What a request for `task` does: finish a running scrolling capture when it asks for
+    /// another, or else plan `task`, which now counts as the running one, replacing any other.
+    /// None once closed.
+    fn begin(&mut self, task: impl Into<Task>) -> Option<Request> {
+        let task = task.into();
         if self.closed {
             return None;
         }
         if let Some(running) = self.running
-            && finishes_on_request(running.mode)
-            && finishes_on_request(mode)
+            && finishes_on_request(running.task)
+            && finishes_on_request(task)
         {
             return Some(Request::Finish(running.id));
         }
         self.last_id += 1;
         let running = Running {
             id: self.last_id,
-            mode,
+            task,
         };
         Some(Request::Start(Plan {
             id: self.last_id,
-            mode,
-            args: capture_args(mode, self.delay),
+            task,
+            args: capture_args(task, self.delay),
             replaces: self.running.replace(running).map(|old| old.id),
         }))
     }
@@ -173,16 +184,16 @@ impl Launcher {
         lock(&self.launch).close()
     }
 
-    /// Stops the running capture, if any, and starts one of `mode`; a failure is shown as a
+    /// Stops the running capture, if any, and starts `task` (a capture or a screen tool); a failure is shown as a
     /// notification, unless a newer capture replaced this one. Returns the thread that waits
     /// for the capture; none once the launcher is closed, or when the request only asked a
     /// running scrolling capture to finish.
-    pub fn start(self: &Arc<Self>, mode: Mode) -> Option<JoinHandle<()>> {
+    pub fn start(self: &Arc<Self>, task: impl Into<Task>) -> Option<JoinHandle<()>> {
         // Planning and stopping under one lock: a replaced capture whose process is not
         // started yet sees it is replaced when it registers, and stops itself.
         let (plan, stopped) = {
             let mut launch = lock(&self.launch);
-            let plan = match launch.begin(mode)? {
+            let plan = match launch.begin(task)? {
                 Request::Start(plan) => plan,
                 Request::Finish(id) => {
                     drop(launch);
@@ -205,7 +216,7 @@ impl Launcher {
             if let Err(error) = result
                 && current
             {
-                show_failure("Capture failed", &format!("{error:#}"));
+                show_failure(failure_title(plan.task), &format!("{error:#}"));
             }
         }))
     }
@@ -236,7 +247,7 @@ impl Launcher {
     /// Runs the capture process `plan` describes to its end.
     fn capture(&self, plan: &Plan) -> Result<()> {
         let id = plan.id;
-        let stdin = match finishes_on_request(plan.mode) {
+        let stdin = match finishes_on_request(plan.task) {
             true => Stdio::piped(),
             false => Stdio::null(),
         };
@@ -277,16 +288,32 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::mode::{Scroll, Whole};
+    use crate::mode::{Scroll, Tool, Whole};
     use crate::test_support::{fake_pv_scatto, scratch, size};
 
     #[test]
     fn a_capture_passes_its_delay_only_when_there_is_one() {
-        assert_eq!(capture_args(Mode::Region, 0), ["region"]);
+        assert_eq!(capture_args(Mode::Region.into(), 0), ["region"]);
         assert_eq!(
-            capture_args(Mode::Fixed(size(640, 480)), 5),
+            capture_args(Mode::Fixed(size(640, 480)).into(), 5),
             ["fixed", "640", "480", "--delay", "5"]
         );
+    }
+
+    #[test]
+    fn a_tool_takes_no_delay_and_replaces_the_running_capture() -> Result<()> {
+        let mut launch = Launch {
+            delay: 3,
+            ..Launch::default()
+        };
+        let region = started(launch.begin(Mode::Region))?;
+        let ruler = started(launch.begin(Tool::Ruler))?;
+        assert_eq!(ruler.args, ["ruler"]);
+        assert_eq!(ruler.replaces, Some(region.id));
+        assert!(!finishes_on_request(Tool::Ruler.into()));
+        assert_eq!(failure_title(Tool::Ruler.into()), "The screen tool failed");
+        assert_eq!(failure_title(Mode::Region.into()), "Capture failed");
+        Ok(())
     }
 
     /// The capture `request` starts.
@@ -312,7 +339,7 @@ mod tests {
             first,
             Plan {
                 id: 1,
-                mode: Mode::Whole(Whole::Pick),
+                task: Mode::Whole(Whole::Pick).into(),
                 args: vec!["pick".to_owned(), "--delay".to_owned(), "3".to_owned()],
                 replaces: None,
             }
@@ -330,10 +357,10 @@ mod tests {
 
     #[test]
     fn only_a_scrolling_capture_takes_a_request_to_finish() {
-        assert!(finishes_on_request(Mode::Scroll(Scroll::Page)));
-        assert!(finishes_on_request(Mode::Scroll(Scroll::Here)));
-        assert!(!finishes_on_request(Mode::Whole(Whole::Pick)));
-        assert!(!finishes_on_request(Mode::Region));
+        assert!(finishes_on_request(Mode::Scroll(Scroll::Page).into()));
+        assert!(finishes_on_request(Mode::Scroll(Scroll::Here).into()));
+        assert!(!finishes_on_request(Mode::Whole(Whole::Pick).into()));
+        assert!(!finishes_on_request(Mode::Region.into()));
     }
 
     #[test]

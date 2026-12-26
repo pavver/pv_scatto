@@ -42,6 +42,12 @@ pub fn encode_png_with(image: &RgbImage, chunks: &[([u8; 4], &[u8])]) -> Result<
     Ok(png)
 }
 
+/// Reads the PNG file at `path` as [`decode_png`] decodes it.
+pub fn read_png(path: &Path) -> Result<RgbImage> {
+    let png = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    decode_png(&png).with_context(|| format!("cannot open {}", path.display()))
+}
+
 /// Decodes any PNG into an opaque RGB image: grey becomes RGB, deeper samples become 8-bit, a
 /// palette is looked up, and see-through pixels are laid over white.
 pub fn decode_png(png: &[u8]) -> Result<RgbImage> {
@@ -181,6 +187,23 @@ mod tests {
 
     use super::*;
     use crate::test_support::scratch;
+
+    #[test]
+    fn a_png_file_reads_back_and_a_missing_or_damaged_one_is_named() -> Result<()> {
+        let dir = scratch("read-png")?;
+        fs::create_dir_all(&dir)?;
+        let shot = dir.join("shot.png");
+        fs::write(&shot, encode_png(&crate::test_support::counting())?)?;
+        assert_eq!(read_png(&shot)?, crate::test_support::counting());
+        let missing = dir.join("missing.png");
+        let error = read_png(&missing).err().map(|e| e.to_string());
+        assert_eq!(error, Some(format!("cannot read {}", missing.display())));
+        fs::write(&shot, b"text")?;
+        let error = read_png(&shot).err().map(|e| e.to_string());
+        assert_eq!(error, Some(format!("cannot open {}", shot.display())));
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
 
     #[test]
     fn a_file_is_read_when_present_and_a_folder_is_an_error() -> Result<()> {

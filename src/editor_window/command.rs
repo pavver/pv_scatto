@@ -25,6 +25,8 @@ pub enum Command {
     SaveAs,
     SaveProject,
     Copy,
+    /// Shows the image in a pin window of its own.
+    Pin,
 }
 
 /// How far Shift+arrow nudges, in image pixels.

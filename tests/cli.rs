@@ -162,6 +162,22 @@ fn each_capture_mode_names_the_kwin_call_it_needs() -> Result<()> {
 }
 
 #[test]
+fn each_screen_tool_freezes_the_active_monitor_through_kwin() -> Result<()> {
+    let state = scratch("tools")?;
+    for tool in ["pick-color", "ruler", "magnify"] {
+        let output = on_private_bus(&[tool], &state)?;
+        assert_eq!(output.status.code(), Some(1), "{tool}");
+        assert!(
+            text(&output.stderr).starts_with("pv_scatto: KWin CaptureActiveScreen failed"),
+            "{tool}: {}",
+            text(&output.stderr)
+        );
+    }
+    std::fs::remove_dir_all(&state)?;
+    Ok(())
+}
+
+#[test]
 fn the_tray_without_a_panel_says_it_cannot_show_its_icon() -> Result<()> {
     let state = scratch("tray")?;
     let output = on_private_bus(&["tray"], &state)?;

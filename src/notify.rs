@@ -1,5 +1,5 @@
 //! Desktop notifications through `org.freedesktop.Notifications`: the countdown before a delayed
-//! capture, and failures in the tray.
+//! capture, a picked colour, and failures in the tray.
 //!
 //! A countdown window was the other choice; on Wayland it cannot keep itself on top or choose
 //! where it shows, and it would take the focus, which changes the active window and monitor a
@@ -53,6 +53,25 @@ pub fn countdown(seconds: u32) -> Result<()> {
             .context("cannot close the countdown notification")?;
         std::thread::sleep(FADE_OUT);
         Ok(())
+    })
+}
+
+/// How long an information notification stays, in ms.
+const INFO_EXPIRY: i32 = 5000;
+
+/// Shows `summary` with `body` for a few seconds, kept out of the notification history.
+pub fn info(summary: &str, body: &str) -> Result<()> {
+    zbus::block_on(async {
+        let connection = connect().await?;
+        notify(
+            &connection,
+            0,
+            summary,
+            body,
+            Lasting::Transient(INFO_EXPIRY),
+        )
+        .await
+        .map(|_| ())
     })
 }
 

@@ -12,50 +12,63 @@ use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant};
 
 use crate::install::APP_ID;
 use crate::launcher::Launcher;
-use crate::mode::{FIXED_SIZE, Mode, Scroll, Whole};
+use crate::mode::{FIXED_SIZE, Mode, Scroll, Task, Tool, Whole};
 use crate::portal::{PORTAL, PORTAL_PATH, next, request};
 
 const GLOBAL_SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
 
-/// The modes that get a global shortcut, with the trigger pv_scatto asks for first: FastStone
+/// The tasks that get a global shortcut, with the trigger pv_scatto asks for first: FastStone
 /// Capture's defaults, among them Ctrl+Alt+PrtSc for a scrolling page, and Shift+Alt+PrtSc, free
 /// in FastStone and Plasma, for scrolling from here (FastStone's Ctrl+Shift+PrtSc freehand waits
-/// for that mode). The user can change or set any of them.
-const SHORTCUTS: [(Mode, Option<&str>); 8] = [
-    (Mode::Whole(Whole::Screen), Some("Print")),
-    (Mode::Whole(Whole::Window), Some("ALT+Print")),
-    (Mode::Whole(Whole::Pick), Some("SHIFT+Print")),
-    (Mode::Region, Some("CTRL+Print")),
-    (Mode::Fixed(FIXED_SIZE), Some("CTRL+SHIFT+ALT+Print")),
-    (Mode::Scroll(Scroll::Page), Some("CTRL+ALT+Print")),
-    (Mode::Scroll(Scroll::Here), Some("SHIFT+ALT+Print")),
-    (Mode::Repeat, None),
+/// for that mode). FastStone gives the screen tools no default key, so they ask for none. The
+/// user can change or set any of them.
+const SHORTCUTS: [(Task, Option<&str>); 11] = [
+    (Task::Capture(Mode::Whole(Whole::Screen)), Some("Print")),
+    (Task::Capture(Mode::Whole(Whole::Window)), Some("ALT+Print")),
+    (Task::Capture(Mode::Whole(Whole::Pick)), Some("SHIFT+Print")),
+    (Task::Capture(Mode::Region), Some("CTRL+Print")),
+    (
+        Task::Capture(Mode::Fixed(FIXED_SIZE)),
+        Some("CTRL+SHIFT+ALT+Print"),
+    ),
+    (
+        Task::Capture(Mode::Scroll(Scroll::Page)),
+        Some("CTRL+ALT+Print"),
+    ),
+    (
+        Task::Capture(Mode::Scroll(Scroll::Here)),
+        Some("SHIFT+ALT+Print"),
+    ),
+    (Task::Capture(Mode::Repeat), None),
+    (Task::Tool(Tool::PickColor), None),
+    (Task::Tool(Tool::Ruler), None),
+    (Task::Tool(Tool::Magnify), None),
 ];
 
-/// The shortcut id of `mode`: its subcommand.
-fn id(mode: Mode) -> String {
-    mode.args().join(" ")
+/// The shortcut id of `task`: its subcommand.
+fn id(task: Task) -> String {
+    task.args().join(" ")
 }
 
-/// The mode of the shortcut `id`, if it is one of ours.
-fn mode_of(id: &str) -> Option<Mode> {
+/// The task of the shortcut `id`, if it is one of ours.
+fn task_of(id: &str) -> Option<Task> {
     SHORTCUTS
         .iter()
-        .map(|&(mode, _)| mode)
-        .find(|&mode| self::id(mode) == id)
+        .map(|&(task, _)| task)
+        .find(|&task| self::id(task) == id)
 }
 
 /// The shortcuts as `BindShortcuts` takes them.
 fn shortcut_list() -> Vec<(String, HashMap<&'static str, Variant<'static>>)> {
     SHORTCUTS
         .iter()
-        .map(|&(mode, trigger)| {
-            let mut options = HashMap::from([("description", Variant::from(mode.label()))]);
+        .map(|&(task, trigger)| {
+            let mut options = HashMap::from([("description", Variant::from(task.label()))]);
             if let Some(trigger) = trigger {
                 options.insert("preferred_trigger", Variant::from(trigger));
             }
-            (id(mode), options)
+            (id(task), options)
         })
         .collect()
 }
@@ -101,8 +114,8 @@ pub fn listen(launcher: &std::sync::Arc<Launcher>) -> Result<()> {
                     .body()
                     .deserialize()
                     .context("unexpected shortcut signal")?;
-            if let Some(mode) = mode_of(&id) {
-                launcher.start(mode);
+            if let Some(task) = task_of(&id) {
+                launcher.start(task);
             }
         }
         Err(anyhow!("the portal stopped sending shortcuts"))
@@ -151,12 +164,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_shortcut_starts_its_own_mode() {
-        for (mode, _) in SHORTCUTS {
-            assert_eq!(mode_of(&id(mode)), Some(mode));
+    fn each_shortcut_starts_its_own_task() {
+        for (task, _) in SHORTCUTS {
+            assert_eq!(task_of(&id(task)), Some(task));
         }
-        assert_eq!(mode_of("full"), Some(Mode::Whole(Whole::Screen)));
-        assert_eq!(mode_of("scroll"), None);
+        assert_eq!(task_of("full"), Some(Mode::Whole(Whole::Screen).into()));
+        assert_eq!(task_of("ruler"), Some(Tool::Ruler.into()));
+        assert_eq!(task_of("scroll"), None);
     }
 
     #[test]
@@ -185,7 +199,10 @@ mod tests {
             Some("\"SHIFT+ALT+Print\"".to_owned())
         );
         assert_eq!(trigger("repeat"), None);
-        assert_eq!(list.len(), 8);
+        for tool in ["pick-color", "ruler", "magnify"] {
+            assert_eq!(trigger(tool), None);
+        }
+        assert_eq!(list.len(), 11);
         let described = list
             .iter()
             .all(|(_, options)| options.contains_key("description"));

@@ -1,16 +1,17 @@
-//! Handing bytes to a detached pv_scatto child that outlives the caller: the clipboard server and
-//! the editor window both start this way.
+//! Handing bytes to a detached pv_scatto child that outlives the caller: the clipboard server, the
+//! editor window and a pin start this way.
 //!
 //! The caller starts pv_scatto again in its own process group, writes the bytes to its stdin and
 //! closes it; the child answers one line on stdout, `ready` once it has taken the bytes or
 //! `error: <reason>` when it cannot, and goes on alone.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
+
+use crate::detached;
 
 /// The line the child prints once it has taken the bytes.
 const READY: &str = "ready";
@@ -20,15 +21,11 @@ const FAILED: &str = "error: ";
 /// Starts `server` (pv_scatto itself) with `args` as a detached child named `role` in messages,
 /// gives it `data` on stdin and returns once it answers that it has taken them.
 pub fn hand_off(server: &Path, args: &[&str], role: &str, data: &[u8]) -> Result<()> {
-    let mut child = Command::new(server)
+    let mut child = detached::command(server)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        // Its own process group, so the child outlives whatever started pv_scatto.
-        .process_group(0)
-        // It may live long; it should keep no folder of the caller busy.
-        .current_dir("/")
         .spawn()
         .with_context(|| format!("cannot start the {role} process {}", server.display()))?;
     let answer = exchange(&mut child, data, role).and_then(|line| parse_reply(&line, role));

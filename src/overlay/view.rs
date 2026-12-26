@@ -3,8 +3,8 @@
 //! key events into selection inputs.
 
 use eframe::egui::{
-    self, ColorImage, Context, CursorIcon, Event, Modifiers, Order, Painter, PointerButton, Pos2,
-    Rect, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
+    self, Context, CursorIcon, Event, Modifiers, Order, Painter, PointerButton, Pos2, Rect, Stroke,
+    StrokeKind, Ui, Vec2, vec2,
 };
 use operator_ui_egui::components::toast::Toasts;
 use operator_ui_egui::core::text::galley;
@@ -15,9 +15,9 @@ use operator_ui_egui::{ActionResult, Palette, Theme};
 use crate::geometry::{Corner, Edge, PixelRect};
 use crate::image::RgbImage;
 
+use super::frozen::{Frozen, traced};
 use super::guides::{self, Lines, Tint};
 use super::layout::{Mapping, beside_rect, handles, hit_test};
-use super::magnifier;
 use super::selection::{Direction, Grab, Handle, Input, Key, Selection, Start, Step};
 
 /// How far from a corner or side, in points, a press still takes hold of it.
@@ -27,43 +27,32 @@ const HANDLE: f32 = du(dim::PAD_SMALL);
 
 /// The state of the overlay screen.
 pub struct Overlay {
-    image: RgbImage,
-    texture: Option<TextureHandle>,
+    frozen: Frozen,
     selection: Selection,
     toasts: Toasts,
-    /// How the guide lines get their colours; G switches it.
-    tint: Tint,
-    /// The guide lines last worked out.
-    lines: Option<Lines>,
     /// The selection's frame last worked out.
     frame: Option<Lines>,
-    /// The magnifier's crosshair last worked out.
-    crosshair: Option<magnifier::Crosshair>,
 }
 
 impl Overlay {
     pub fn new(image: RgbImage, start: Start, tint: Tint) -> Self {
         let selection = Selection::new(image.size(), start);
         Self {
-            image,
-            texture: None,
+            frozen: Frozen::new(image, tint),
             selection,
             toasts: Toasts::default(),
-            tint,
-            lines: None,
             frame: None,
-            crosshair: None,
         }
     }
 
     /// How the guide lines get their colours now.
     pub fn tint(&self) -> Tint {
-        self.tint
+        self.frozen.tint()
     }
 
     /// The frozen screen.
     pub fn image(&self) -> &RgbImage {
-        &self.image
+        self.frozen.image()
     }
 
     /// The selection on screen now, in image pixels.
@@ -79,9 +68,7 @@ impl Overlay {
 
     /// Handles this frame's input, paints the overlay and says what happens next.
     pub fn show(&mut self, ui: &mut Ui) -> Step {
-        // The frozen screen fills the whole window, whatever margins the `ui` has.
-        let view = ui.ctx().content_rect();
-        let mapping = Mapping::new(self.image.size(), view);
+        let (view, mapping) = self.frozen.mapping(ui.ctx());
         let step = self.handle_input(ui.ctx(), &mapping);
         let painter = Painter::new(ui.ctx().clone(), ui.layer_id(), view);
         self.paint(ui, &painter, &mapping, view);
@@ -111,14 +98,7 @@ impl Overlay {
             {
                 continue;
             }
-            if let Event::Key {
-                key: egui::Key::G,
-                pressed: true,
-                repeat: false,
-                ..
-            } = event
-            {
-                self.tint = self.tint.toggled();
+            if self.frozen.take_key(event) {
                 continue;
             }
             // What a press hits depends on the selection the events before it left.
@@ -136,16 +116,7 @@ impl Overlay {
 
     fn paint(&mut self, ui: &Ui, painter: &Painter, mapping: &Mapping, view: Rect) {
         let theme = Theme::get(ui.ctx());
-        let palette = theme.palette;
-        let texture = self.texture.get_or_insert_with(|| {
-            let size = self.image.size();
-            let pixels = [size.width() as usize, size.height() as usize];
-            let image = ColorImage::from_rgb(pixels, self.image.rgb());
-            ui.ctx()
-                .load_texture("frozen-screen", image, TextureOptions::NEAREST)
-        });
-        let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        painter.image(texture.id(), view, full, egui::Color32::WHITE);
+        self.frozen.paint_screen(ui.ctx(), painter, view);
         let shown = self
             .selection
             .rect()
@@ -153,40 +124,25 @@ impl Overlay {
         let hover = ui.ctx().input(|input| input.pointer.hover_pos());
         if let Some(pos) = hover {
             // Under the frame, the labels and the magnifier, so the lines never hide them.
-            let key = guides::Key {
-                tint: self.tint,
-                segments: guides::arms(mapping.pixel_at(pos), self.image.size()),
-            };
-            let fresh = |key| Lines::new(&self.image, key);
-            traced(&mut self.lines, key, fresh).paint(painter, mapping);
+            self.frozen.paint_guides(painter, mapping, pos);
         }
         if let Some((rect, on_screen)) = shown {
             let key = guides::Key {
-                tint: self.tint,
-                segments: guides::ring(rect, self.image.size()),
+                tint: self.frozen.tint(),
+                segments: guides::ring(rect, self.frozen.image().size()),
             };
-            let fresh = |key| Lines::new(&self.image, key);
-            traced(&mut self.frame, key, fresh).paint(painter, mapping);
-            paint_handles(painter, on_screen, self.selection.active_corner(), &palette);
+            let image = self.frozen.image();
+            traced(&mut self.frame, key, |key| Lines::new(image, key)).paint(painter, mapping);
+            paint_handles(
+                painter,
+                on_screen,
+                self.selection.active_corner(),
+                &theme.palette,
+            );
             paint_size(ui, painter, rect, on_screen, &theme);
         }
         if let Some(pos) = hover {
-            let at = mapping.pixel_at(pos);
-            let [r, g, b, _] = palette.background.to_array();
-            let key = magnifier::Key {
-                at,
-                tint: self.tint,
-                empty: [r, g, b],
-            };
-            let fresh = |key| magnifier::Crosshair::new(&self.image, key);
-            let crosshair = traced(&mut self.crosshair, key, fresh);
-            let zoom = magnifier::Zoom {
-                image: &self.image,
-                texture: texture.id(),
-                at,
-                crosshair,
-            };
-            magnifier::paint(ui, painter, &zoom, pos, &theme);
+            self.frozen.paint_magnifier(ui, painter, mapping, pos);
             // A toast keeps the pointer egui gives it. Move and resize arrows show only over a
             // finished selection (the one with an active corner); while drawing or dragging, the
             // guide lines alone mark the pixel.
@@ -199,37 +155,6 @@ impl Overlay {
             }
         }
     }
-}
-
-/// Something worked out for a key, kept for as long as the same key is asked for.
-trait Traced {
-    type For: PartialEq;
-    /// What this was worked out for.
-    fn key(&self) -> &Self::For;
-}
-
-impl Traced for Lines {
-    type For = guides::Key;
-    fn key(&self) -> &guides::Key {
-        Lines::key(self)
-    }
-}
-
-impl Traced for magnifier::Crosshair {
-    type For = magnifier::Key;
-    fn key(&self) -> &magnifier::Key {
-        magnifier::Crosshair::key(self)
-    }
-}
-
-/// What `key` asks for: what `cache` holds while it was worked out for the same key, else what
-/// `fresh` works out for it, which `cache` keeps for the next frame.
-fn traced<T: Traced>(cache: &mut Option<T>, key: T::For, fresh: impl FnOnce(T::For) -> T) -> &T {
-    let kept = cache
-        .take()
-        .filter(|kept| *kept.key() == key)
-        .unwrap_or_else(|| fresh(key));
-    cache.insert(kept)
 }
 
 /// Whether `pos` is over an egui area floating above the window's panels, such as a toast or a
@@ -359,12 +284,19 @@ fn handle_squares(rect: Rect, active: Option<Corner>) -> Vec<(Rect, bool)> {
 
 /// The size label on a surface panel beside the selection.
 fn paint_size(ui: &Ui, painter: &Painter, rect: PixelRect, on_screen: Rect, theme: &Theme) {
+    paint_label(ui, painter, size_label(rect), on_screen, theme);
+}
+
+/// A small square around the pointer at `pos`, for a label beside it.
+pub fn near_pointer(pos: Pos2) -> Rect {
+    Rect::from_center_size(pos, Vec2::splat(2.0 * REACH))
+}
+
+/// `label` in caption type on a surface panel beside `on_screen` (a selection, a measured line
+/// or the pointer), clear of selection handles and inside the painter's clip rectangle.
+pub fn paint_label(ui: &Ui, painter: &Painter, label: String, on_screen: Rect, theme: &Theme) {
     let palette = theme.palette;
-    let text = theme.rich(
-        size_label(rect),
-        TextStyle::of(Type::Caption),
-        palette.text_primary,
-    );
+    let text = theme.rich(label, TextStyle::of(Type::Caption), palette.text_primary);
     let text = galley(ui, text);
     let (panel, at) = size_panel(text.size(), on_screen, painter.clip_rect());
     painter.rect_filled(panel, 0.0, palette.surface);
@@ -385,38 +317,7 @@ fn size_panel(text: Vec2, on_screen: Rect, bounds: Rect) -> (Rect, Pos2) {
 mod tests {
     use super::*;
     use crate::test_support::{px, rect, size};
-
-    /// A value worked out for a number, with how many values were worked out before it.
-    #[derive(Debug, PartialEq)]
-    struct Worked {
-        number: u32,
-        before: u32,
-    }
-
-    impl Traced for Worked {
-        type For = u32;
-        fn key(&self) -> &u32 {
-            &self.number
-        }
-    }
-
-    #[test]
-    fn a_traced_value_is_kept_while_asked_for_the_same_key_and_redone_for_another() {
-        let mut cache = None;
-        let mut count = 0;
-        let mut ask = |cache: &mut Option<Worked>, number| {
-            let worked = traced(cache, number, |number| Worked {
-                number,
-                before: count,
-            });
-            let seen = (worked.number, worked.before);
-            count += 1;
-            seen
-        };
-        assert_eq!(ask(&mut cache, 7), (7, 0));
-        assert_eq!(ask(&mut cache, 7), (7, 0));
-        assert_eq!(ask(&mut cache, 8), (8, 2));
-    }
+    use eframe::egui::pos2;
 
     #[test]
     fn keys_map_to_overlay_commands() {

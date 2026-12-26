@@ -81,6 +81,79 @@ impl Mode {
     }
 }
 
+/// A screen tool over the frozen active monitor, run one at a time with the captures; as a
+/// subcommand, its documentation is the command's help.
+#[derive(clap::Subcommand, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    /// Freeze the active monitor and click a pixel to copy its colour; H, R, L or Tab choose
+    /// HEX, RGB or HSL first.
+    PickColor,
+    /// Freeze the active monitor and drag to measure; Shift keeps the line level or upright.
+    Ruler,
+    /// Freeze the active monitor and look at it zoomed in; the wheel or + and - zoom.
+    Magnify,
+}
+
+impl Tool {
+    /// Every tool, in menu order.
+    pub const ALL: [Self; 3] = [Self::PickColor, Self::Ruler, Self::Magnify];
+
+    /// The `pv_scatto` subcommand that runs this tool.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::PickColor => "pick-color",
+            Self::Ruler => "ruler",
+            Self::Magnify => "magnify",
+        }
+    }
+
+    /// The name of the tool in menus and shortcut settings.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PickColor => "Pick a screen colour",
+            Self::Ruler => "Measure on the screen",
+            Self::Magnify => "Magnify the screen",
+        }
+    }
+}
+
+/// What the launcher runs: a capture or a screen tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Task {
+    Capture(Mode),
+    Tool(Tool),
+}
+
+impl From<Mode> for Task {
+    fn from(mode: Mode) -> Self {
+        Self::Capture(mode)
+    }
+}
+
+impl From<Tool> for Task {
+    fn from(tool: Tool) -> Self {
+        Self::Tool(tool)
+    }
+}
+
+impl Task {
+    /// The `pv_scatto` subcommand words that run this task.
+    pub fn args(self) -> Vec<String> {
+        match self {
+            Self::Capture(mode) => mode.args(),
+            Self::Tool(tool) => vec![tool.word().to_owned()],
+        }
+    }
+
+    /// The name of the task in menus and shortcut settings.
+    pub fn label(self) -> String {
+        match self {
+            Self::Capture(mode) => mode.label(),
+            Self::Tool(tool) => tool.label().to_owned(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +174,15 @@ mod tests {
         for (mode, args) in cases {
             assert_eq!(mode.args(), args, "{mode:?}");
         }
+    }
+
+    #[test]
+    fn a_task_runs_the_subcommand_of_its_capture_or_tool() {
+        assert_eq!(Task::from(Mode::Region).args(), ["region"]);
+        assert_eq!(Task::from(Mode::Region).label(), "Capture a region");
+        let words: Vec<_> = Tool::ALL.map(|tool| Task::from(tool).args()).concat();
+        assert_eq!(words, ["pick-color", "ruler", "magnify"]);
+        assert_eq!(Task::from(Tool::Ruler).label(), "Measure on the screen");
     }
 
     #[test]
