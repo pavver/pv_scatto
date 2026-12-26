@@ -3,8 +3,10 @@
 pub mod capture;
 pub mod clipboard;
 pub mod editor;
+pub mod editor_window;
 pub mod export;
 pub mod geometry;
+pub mod handoff;
 pub mod icon;
 pub mod image;
 pub mod install;
@@ -14,6 +16,7 @@ pub mod mode;
 pub mod notify;
 pub mod overlay;
 pub mod pixel;
+pub mod portal;
 pub mod save;
 pub mod settings;
 pub mod shortcuts;

@@ -96,6 +96,20 @@ pub enum Stub {
     Fails,
     /// Nothing at all.
     Silent,
+    /// `ready`, after keeping its arguments and input in [`kept`]; only one test may use it.
+    Keeps,
+}
+
+/// The arguments line and the input the [`Stub::Keeps`] server last got.
+pub fn kept() -> Result<(String, Vec<u8>)> {
+    let dir = stub_server(Stub::Keeps)?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| anyhow!("the stubs have no folder"))?;
+    Ok((
+        std::fs::read_to_string(dir.join("kept-args"))?,
+        std::fs::read(dir.join("kept-input"))?,
+    ))
 }
 
 /// The path of a stub clipboard server script.
@@ -130,6 +144,11 @@ fn write_stubs() -> Result<PathBuf> {
             "cat >/dev/null; echo 'error: boom'; exit 1".to_owned(),
         ),
         ("silent", "cat >/dev/null; exit 1".to_owned()),
+        (
+            "keeps",
+            "d=$(dirname \"$0\"); echo \"$@\" > \"$d/kept-args\"; cat > \"$d/kept-input\"; echo ready"
+                .to_owned(),
+        ),
     ];
     for (name, body) in scripts {
         let path = dir.join(name);

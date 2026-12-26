@@ -2,8 +2,9 @@
 //! settings and the screenshot folder, plus the global shortcuts. Only one runs per session, and
 //! it restarts itself when its executable is upgraded. Captures run through the [`Launcher`].
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
@@ -13,6 +14,7 @@ use ksni::menu::{RadioGroup, RadioItem, StandardItem, Submenu};
 use ksni::{Icon, MenuItem};
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
+use crate::export::AfterCapture;
 use crate::geometry::Size;
 use crate::icon::{self, TRAY_ICON};
 use crate::install::APP_ID;
@@ -20,6 +22,7 @@ use crate::launcher::{Launcher, show_failure};
 use crate::mode::{FIXED_SIZE, Mode, Whole};
 use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
+use crate::portal::{Choose, choose_png};
 use crate::settings::{self, Settings};
 use crate::shortcuts;
 use crate::upgrade;
@@ -32,6 +35,8 @@ const FIXED_SIZES: [(u32, u32); 4] = [(800, 600), (1024, 768), (1280, 720), (192
 /// The tray icon and its menu.
 struct Tray {
     launcher: Arc<Launcher>,
+    /// The pv_scatto executable, which opens the editor on a chosen image.
+    exe: PathBuf,
     folder: PathBuf,
     quit: Sender<()>,
     /// The icon for a panel that cannot find [`TRAY_ICON`] in the icon theme.
@@ -115,6 +120,12 @@ const REGION_CHOICES: [(OnRelease, &str); 2] = [
     (OnRelease::Adjust, "Region: adjust before capture"),
 ];
 
+/// The after-capture choices the Settings menu offers, with their labels.
+const AFTER_CHOICES: [(AfterCapture, &str); 2] = [
+    (AfterCapture::Editor, "After capture: open the editor"),
+    (AfterCapture::Save, "After capture: save and copy"),
+];
+
 /// The guide line choices the Settings menu offers, with their labels.
 const GUIDE_CHOICES: [(Tint, &str); 2] = [
     (Tint::Lightness, "Guide lines: lightness"),
@@ -162,12 +173,16 @@ impl Tray {
         .into()
     }
 
-    /// The Settings submenu: the region choice and the guide line choice.
+    /// The Settings submenu: what follows a capture, the region choice and the guide line choice.
     fn settings_menu(&self) -> MenuItem<Self> {
         let now = self.settings;
         Submenu {
             label: "Settings".to_owned(),
             submenu: vec![
+                Self::choice(&AFTER_CHOICES, now.map(|s| s.after_capture), |s, after| {
+                    s.after_capture = after;
+                }),
+                MenuItem::Separator,
                 Self::choice(&REGION_CHOICES, now.map(|s| s.region), |s, region| {
                     s.region = region;
                 }),
@@ -231,6 +246,12 @@ impl ksni::Tray for Tray {
             self.delay_menu(),
             self.settings_menu(),
             StandardItem {
+                label: "Open an image in the editor...".to_owned(),
+                activate: Box::new(|tray: &mut Self, _| open_in_editor(tray.exe.clone())),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
                 label: "Open the screenshot folder".to_owned(),
                 activate: Box::new(|tray: &mut Self, _| open_folder(&tray.folder)),
                 ..Default::default()
@@ -269,6 +290,35 @@ fn open_folder(folder: &Path) {
     }
 }
 
+/// Asks for a PNG through the portal's file chooser, off the tray's thread, and opens it in an
+/// editor of its own; says why when that cannot start (the editor shows its own failures).
+fn open_in_editor(exe: PathBuf) {
+    std::thread::spawn(move || {
+        let opened = choose_png(Choose::Open, "Open an image in the editor")
+            .and_then(|chosen| chosen.map(|file| edit_file(&exe, &file)).transpose());
+        match opened {
+            Ok(Some(mut editor)) => {
+                if let Err(error) = editor.wait() {
+                    show_failure("The editor was lost", &format!("{error:#}"));
+                }
+            }
+            Ok(None) => {}
+            Err(error) => show_failure("Cannot open the image", &format!("{error:#}")),
+        }
+    });
+}
+
+/// Starts `exe edit <file>` in its own process group, so it outlives a tray restart.
+fn edit_file(exe: &Path, file: &Path) -> Result<Child> {
+    Command::new(exe)
+        .arg("edit")
+        .arg(file)
+        .stdin(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("cannot run {}", exe.display()))
+}
+
 /// The D-Bus name the running tray holds, so a second one knows it is there.
 const BUS_NAME: &str = "io.github.pavver.pv_scatto";
 
@@ -283,10 +333,11 @@ pub fn run(exe: PathBuf, folder: PathBuf, settings_file: PathBuf) -> Result<()> 
         println!("pv_scatto is already running in the tray");
         return Ok(());
     }
-    let launcher = Arc::new(Launcher::new(exe));
+    let launcher = Arc::new(Launcher::new(exe.clone()));
     let (quit, quitting) = channel();
     let tray = Tray {
         launcher: Arc::clone(&launcher),
+        exe,
         folder,
         quit,
         pixmaps: icon::pixmaps()?,
@@ -373,6 +424,7 @@ mod tests {
         let (quit, _quitting) = channel();
         Tray {
             launcher: Arc::clone(launcher),
+            exe: dir.join("fake_pv_scatto"),
             folder: dir.to_owned(),
             quit,
             pixmaps: Vec::new(),
@@ -403,14 +455,30 @@ mod tests {
             "~Record the screen (planned)".to_owned(),
             "-".to_owned(),
             "Delay > No delay, 3 seconds, 5 seconds*, 10 seconds".to_owned(),
-            "Settings > Region: capture on release*, Region: adjust before capture | - \
+            "Settings > After capture: open the editor*, After capture: save and copy | - \
+             | Region: capture on release*, Region: adjust before capture | - \
              | Guide lines: lightness*, Guide lines: hue"
                 .to_owned(),
+            "Open an image in the editor...".to_owned(),
             "Open the screenshot folder".to_owned(),
             "-".to_owned(),
             "Quit".to_owned(),
         ];
         assert_eq!(describe(&ksni::Tray::menu(&tray)), want);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_chosen_image_opens_in_an_editor_of_its_own() -> Result<()> {
+        let dir = scratch("tray-edit")?;
+        std::fs::create_dir_all(&dir)?;
+        let exe = fake_pv_scatto(&dir)?;
+        let status = edit_file(&exe, Path::new("/x/my shot.png"))?.wait()?;
+        assert!(status.success());
+        let recorded = std::fs::read_to_string(dir.join("args"))?;
+        assert_eq!(recorded, "edit /x/my shot.png\n");
+        assert!(edit_file(&dir.join("missing"), Path::new("/x/a.png")).is_err());
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
@@ -497,16 +565,19 @@ mod tests {
         let dir = scratch("tray-settings")?;
         std::fs::create_dir_all(&dir)?;
         let mut tray = tray(&recording_launcher(&dir)?, &dir);
-        let [region, guides] = <[_; 2]>::try_from(settings_groups(&tray)?)
-            .map_err(|_| anyhow!("the settings menu holds not two radio groups"))?;
+        let [after, region, guides] = <[_; 3]>::try_from(settings_groups(&tray)?)
+            .map_err(|_| anyhow!("the settings menu holds not three radio groups"))?;
+        (after.select)(&mut tray, 1, None);
         (region.select)(&mut tray, 1, None);
         (guides.select)(&mut tray, 1, None);
         let saved = settings::load(&tray.settings_file)?;
         assert_eq!((saved.region, saved.guides), (OnRelease::Adjust, Tint::Hue));
+        assert_eq!(saved.after_capture, AfterCapture::Save);
         assert_eq!(
             describe(&[tray.settings_menu()]),
             [
-                "Settings > Region: capture on release, Region: adjust before capture* | - \
+                "Settings > After capture: open the editor, After capture: save and copy* | - \
+              | Region: capture on release, Region: adjust before capture* | - \
               | Guide lines: lightness, Guide lines: hue*"
             ]
         );
@@ -528,6 +599,7 @@ mod tests {
         let mine = Settings {
             region: OnRelease::Adjust,
             guides: Tint::Hue,
+            after_capture: AfterCapture::Save,
         };
         settings::save(&file, mine)?;
         assert_eq!(Tray::read_settings(&file), Some(mine));
@@ -554,15 +626,7 @@ mod tests {
         let dir = scratch("tray-delay")?;
         std::fs::create_dir_all(&dir)?;
         let launcher = recording_launcher(&dir)?;
-        let (quit, _quitting) = channel();
-        let mut tray = Tray {
-            launcher: Arc::clone(&launcher),
-            folder: dir.clone(),
-            quit,
-            pixmaps: Vec::new(),
-            settings_file: dir.join("settings.conf"),
-            settings: Some(Settings::default()),
-        };
+        let mut tray = tray(&launcher, &dir);
         let MenuItem::Submenu(delay) = tray.delay_menu() else {
             return Err(anyhow!("the delay menu is not a submenu"));
         };

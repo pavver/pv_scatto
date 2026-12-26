@@ -58,7 +58,7 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Floating capture toolbar | M1 | ⬜ |
 | Toolbar: choose visible buttons, bigger buttons, lock position, auto-hide at the top edge, hotkey to show it | M4 | ⬜ |
 | Output selector on the toolbar (editor, clipboard, file, …) | M1 | ⬜ |
-| Open file in the editor, drag and drop images onto the toolbar | M3 | ⬜ |
+| Open file in the editor, drag and drop images onto the toolbar | M3 | 🔬 (tray: "Open an image in the editor..." through the portal file chooser, `pv_scatto edit FILE`; drag and drop ⬜) |
 | Reset toolbar position to the primary screen | M1 | ⬜ |
 | Start with the session, start minimized to tray | M1 | 🔬 (the package ships `/etc/xdg/autostart`, `pv_scatto install` writes the user entry; the app has no window to minimize) |
 | Restart the tray by itself after a package upgrade (**new**) | M1 | 🔬 (re-execs a replaced executable; run live on a private bus) |
@@ -68,9 +68,9 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Feature | Phase | Status |
 | :--- | :--- | :--- |
 | Tabs for several captures; workspaces to group tabs | M3 | ⬜ |
-| Text: shadow, outline, tails, curved text, oval text box, font preview, large sizes | M3 | 🔬 (core: any system font with bold, italic, size, alignment, background, outline, shadow; missing font falls back and is reported; tails, curved and oval text ⬜; no UI yet) |
-| Lines: straight, curved, pencil, polyline, L-line, dash styles, fancy styles | M3 | 🔬 (core: straight lines, four dash styles; the rest ⬜; no UI yet) |
-| Arrows, including 3D arrows | M3 | 🔬 (core: triangle, open and disc heads at either end or both; 3D ⬜; no UI yet) |
+| Text: shadow, outline, tails, curved text, oval text box, font preview, large sizes | M3 | 🔬 (core: any system font with bold, italic, size, alignment, background, outline, shadow; missing font falls back and is reported; tails, curved and oval text ⬜; window: family, size, bold, italic, colour, box behind) |
+| Lines: straight, curved, pencil, polyline, L-line, dash styles, fancy styles | M3 | 🔬 (core and window: straight lines, four dash styles; the rest ⬜) |
+| Arrows, including 3D arrows | M3 | 🔬 (core and window: triangle, open and disc heads at either end or both; 3D ⬜) |
 | Highlighter (rectangle, rounded, oval) and line highlighter | M3 | 🔬 (core: rectangle, multiplied like ink; rounded, oval, line ⬜) |
 | Rectangle, ellipse, filled polygon, outline effect | M3 | 🔬 (core: rectangle and ellipse with stroke, fill or both; polygon, outline effect ⬜) |
 | Callouts and brackets | M3 | ⬜ |
@@ -88,12 +88,12 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | Multi-select, align, bring to front or send to back, flip, rotate objects | M3 | 🔬 (core: front, back, one step up or down; multi-select, align, flip, rotate ⬜) |
 | Copy, cut, paste and drag annotation objects (Ctrl to copy) | M3 | 🔬 (core: move, reshape by handles, duplicate, hit tests; clipboard of objects ⬜) |
 | Undo and redo | M3 | 🔬 (core: every edit) |
-| Zoom 1%–5000%, Ctrl+wheel, fit to width, zoom to selection | M3 | ⬜ |
-| Keyboard shortcuts for every tool, Tab to cycle tools | M3 | ⬜ |
+| Zoom 1%–5000%, Ctrl+wheel, fit to width, zoom to selection | M3 | 🔬 (window: 5%–3200%, Ctrl+wheel about the pointer, fit, 100 %, middle-drag pan; zoom to selection ⬜) |
+| Keyboard shortcuts for every tool, Tab to cycle tools | M3 | 🔬 (window: F1–F10 and Esc, undo, redo, delete, duplicate, nudge, save, copy; Tab ⬜) |
 | Statistics: size, pixel count, unique colours of a selection | M3 | ⬜ |
 | Make background transparent (tolerance, anti-aliasing) | M5 | ⬜ |
 | Re-editable project format that keeps annotation objects (like FSC) | M3 | 🔬 (core: a PNG of the result with the capture and the objects in private chunks) |
-| Ask to save changes on close; recent files | M3 | ⬜ |
+| Ask to save changes on close; recent files | M3 | 🔬 (window: asks when changes or a fresh capture would be lost; recent files ⬜) |
 
 ## 5. Image editing
 
@@ -117,7 +117,7 @@ Phase: the milestone where the feature is planned, see [Milestones](#milestones)
 | File, with auto save to a folder and folder history | M1 | 🔬 (`~/Pictures/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.png`); folder history ⬜ |
 | File name templates: date, time, counter reset per day, random characters, user and host name | M1 | ⬜ |
 | Formats: PNG, JPEG (quality, subsampling), WebP, BMP, GIF, TIFF, PDF | M1 (PNG, JPEG, WebP), M5 (rest) | ⬜ |
-| Open in the editor, or skip the editor and go straight to drawing | M1 | ⬜ |
+| Open in the editor, or skip the editor and go straight to drawing | M1 | 🔬 (`after_capture = editor` (default) or `save`; tray Settings) |
 | Pin to screen (always-on-top floating capture) | M4 | ⬜ |
 | Open with an external program ("Edit with" list) | M3 | ⬜ |
 | Print: preview, header and footer, copies, split long images over pages, batch | M5 | ⬜ |

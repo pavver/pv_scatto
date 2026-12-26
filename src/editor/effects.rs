@@ -11,7 +11,7 @@ const BOX_PASSES: usize = 3;
 /// The whole pixels `rect` touches, clipped to a `width` x `height` image, as
 /// `(left, top, right, bottom)` with the right and bottom ends excluded; `None` when nothing is
 /// left.
-fn pixels_of(rect: Rect, width: u32, height: u32) -> Option<(usize, usize, usize, usize)> {
+pub fn pixels_of(rect: Rect, width: u32, height: u32) -> Option<(usize, usize, usize, usize)> {
     let clip = |v: f32, max: u32| v.clamp(0.0, max as f32) as usize;
     let (left, top) = (
         clip(rect.min.x.floor(), width),

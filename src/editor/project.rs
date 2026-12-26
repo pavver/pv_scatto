@@ -5,15 +5,14 @@
 //! names mark the data as private and unsafe to copy, so a program that edits the pixels drops
 //! them rather than keep a project that no longer matches.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::document::{Document, Object};
-use crate::geometry::Size;
 use crate::image::RgbImage;
-use crate::save::{encode_png, encode_png_with, replace};
+use crate::save::{PROJECT, decode_png, encode_png, encode_png_with, replace, save_now};
 
 /// The chunk holding the capture.
 const IMAGE_CHUNK: [u8; 4] = *b"pvIM";
@@ -58,7 +57,37 @@ pub fn decode(file: &[u8]) -> Result<Document> {
         "the project was made by another pv_scatto version (format {}, this one reads {VERSION})",
         saved.version
     );
-    Document::from_parts(decode_rgb(base)?, saved.objects, saved.next_id)
+    let base = decode_png(base).context("the project's capture is damaged")?;
+    Document::from_parts(base, saved.objects, saved.next_id)
+}
+
+/// Whether the PNG `file` is a project, carrying objects.
+fn is_project(file: &[u8]) -> Result<bool> {
+    Ok(chunk(file, OBJECTS_CHUNK)?.is_some())
+}
+
+/// What a PNG file holds for the editor.
+#[derive(Debug, PartialEq)]
+pub enum Contents {
+    /// A plain image, opened with no objects.
+    Image(Document),
+    /// A project, with its objects still editable.
+    Project(Document),
+}
+
+/// The document of any PNG file: a project with its objects, or a plain image with none.
+pub fn read_any(file: &[u8]) -> Result<Contents> {
+    if is_project(file)? {
+        Ok(Contents::Project(decode(file)?))
+    } else {
+        Ok(Contents::Image(Document::new(decode_png(file)?)))
+    }
+}
+
+/// Saves the project file of `document` as a new `.pvs.png` in `dir`, named after the time;
+/// returns its path.
+pub fn save_in(dir: &Path, document: &Document, rendered: &RgbImage) -> Result<PathBuf> {
+    save_now(dir, PROJECT, &encode(document, rendered)?)
 }
 
 /// Writes the project file of `document` to `path`, replacing it whole.
@@ -89,30 +118,6 @@ fn chunk(file: &[u8], name: [u8; 4]) -> Result<Option<&[u8]>> {
         rest = after.get(4..).context("the PNG is cut short")?;
     }
     Ok(None)
-}
-
-/// The 8-bit RGB image in `png`, as [`encode_png`] writes it.
-fn decode_rgb(png: &[u8]) -> Result<RgbImage> {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
-        .read_info()
-        .context("the project's capture is damaged")?;
-    let info = reader.info();
-    ensure!(
-        info.color_type == png::ColorType::Rgb && info.bit_depth == png::BitDepth::Eight,
-        "the project's capture is not 8-bit RGB"
-    );
-    let size = Size::new(info.width, info.height).context("the project's capture is empty")?;
-    let mut rgb = vec![
-        0;
-        reader
-            .output_buffer_size()
-            .context("the capture is too large")?
-    ];
-    reader
-        .next_frame(&mut rgb)
-        .context("the project's capture is damaged")?;
-    rgb.truncate(3 * size.area());
-    RgbImage::new(size, rgb)
 }
 
 #[cfg(test)]
@@ -230,6 +235,13 @@ mod tests {
         let document = busy()?;
         save(&path, &document, &render(&document, fonts())?.image)?;
         assert_eq!(open(&path)?, document);
+        let named = save_in(&dir, &document, &render(&document, fonts())?.image)?;
+        let name = named.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        assert!(
+            name.starts_with("pv_scatto_") && name.ends_with(".pvs.png"),
+            "{name}"
+        );
+        assert_eq!(open(&named)?, document);
         let missing = open(&dir.join("none.png")).err().map(|e| e.to_string());
         assert_eq!(
             missing,
@@ -300,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_that_is_not_rgb_is_refused() -> Result<()> {
+    fn a_grey_capture_reads_as_rgb_and_a_damaged_one_is_refused() -> Result<()> {
         let mut grey = Vec::new();
         let mut encoder = png::Encoder::new(&mut grey, 1, 1);
         encoder.set_color(png::ColorType::Grayscale);
@@ -309,17 +321,30 @@ mod tests {
         writer.finish()?;
         let json = br#"{"version":1,"next_id":1,"objects":[]}"#;
         let file = encode_png_with(&counting(), &[(IMAGE_CHUNK, &grey), (OBJECTS_CHUNK, json)])?;
-        let error = decode(&file).err().map(|e| e.to_string());
-        assert_eq!(
-            error.as_deref(),
-            Some("the project's capture is not 8-bit RGB")
-        );
+        assert_eq!(decode(&file)?.base().rgb(), [7, 7, 7]);
         let file = encode_png_with(
             &counting(),
             &[(IMAGE_CHUNK, b"junk"), (OBJECTS_CHUNK, json)],
         )?;
         let error = decode(&file).err().map(|e| e.to_string());
         assert_eq!(error.as_deref(), Some("the project's capture is damaged"));
+        Ok(())
+    }
+
+    #[test]
+    fn any_png_opens_as_a_document() -> Result<()> {
+        let plain_png = encode_png(&counting())?;
+        assert!(!is_project(&plain_png)?);
+        assert_eq!(
+            read_any(&plain_png)?,
+            Contents::Image(Document::new(counting()))
+        );
+        let document = busy()?;
+        let project = encode(&document, &render(&document, fonts())?.image)?;
+        assert!(is_project(&project)?);
+        assert_eq!(read_any(&project)?, Contents::Project(document));
+        let error = read_any(b"GIF89a").err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("this is not a PNG file"));
         Ok(())
     }
 }

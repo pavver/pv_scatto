@@ -7,11 +7,11 @@ use anyhow::{Result, ensure};
 
 use crate::clipboard;
 use crate::image::RgbImage;
-use crate::save::{encode_png, replace, save_now};
+use crate::save::{PNG, encode_png, replace, save_now};
 
 /// Saves `image` as a new PNG in `dir`, named after the time; returns its path.
 pub fn save_in(image: &RgbImage, dir: &Path) -> Result<PathBuf> {
-    save_now(dir, &encode_png(image)?)
+    save_now(dir, PNG, &encode_png(image)?)
 }
 
 /// Saves `image` as a PNG at `path`, replacing the file whole. Only `.png` is written for now.

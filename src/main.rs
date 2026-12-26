@@ -1,24 +1,28 @@
 //! The `pv_scatto` command.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Args, Parser, Subcommand};
 
-use pv_scatto::export::Export;
+use pv_scatto::editor::document::Document;
+use pv_scatto::editor_window::{self, session::Opened, session::Outputs};
+use pv_scatto::export::{Delivered, Export};
 use pv_scatto::geometry::Size;
+use pv_scatto::launcher::show_failure;
 use pv_scatto::mode::{Mode, Whole};
 use pv_scatto::overlay::Outcome;
-use pv_scatto::{capture, clipboard, install, save, settings, tray};
+use pv_scatto::{capture, clipboard, handoff, install, save, settings, tray};
 
 #[derive(Parser)]
 #[command(
     version,
     about = "Screenshot tool for KDE Plasma on Wayland",
     after_help = "Without a command, pv_scatto runs in the tray.\n\
-                  Captures are saved to ~/Pictures/pv_scatto and copied to the clipboard; \
-                  the saved path is printed."
+                  A capture opens in the editor, or with `after_capture = save` in \
+                  ~/.config/pv_scatto/settings.conf is saved to ~/Pictures/pv_scatto and \
+                  copied to the clipboard; the saved path is printed."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -39,6 +43,12 @@ enum Command {
     Tray,
     #[command(flatten)]
     Capture(Capture),
+    /// Open a PNG image or a pv_scatto project (.pvs.png) in the editor; `-` reads a PNG from
+    /// stdin, as a capture hands it over.
+    Edit {
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+    },
     /// Install the desktop entry (needed for global shortcuts) and start the tray with the
     /// session.
     Install,
@@ -109,6 +119,7 @@ fn run(command: Command) -> Result<()> {
             let (mode, delay) = capture.mode()?;
             take(mode, delay)
         }
+        Command::Edit { file } => edit(&file),
         Command::Install => install_entries(),
         Command::ServeClipboard => clipboard::serve_from_stdin(),
     }
@@ -122,10 +133,42 @@ fn exe() -> Result<PathBuf> {
 fn take(mode: Mode, delay: u32) -> Result<()> {
     let export = Export::new(save::screenshot_dir()?, exe()?);
     let outcome = capture::run(mode, delay, export, &capture::Files::user()?)?;
-    if let Outcome::Saved { path, .. } = outcome {
+    if let Outcome::Taken {
+        delivered: Delivered::Saved(path),
+        ..
+    } = outcome
+    {
         println!("{}", path.display());
     }
     Ok(())
+}
+
+/// Opens the editor on `file`, or on the capture on stdin when it is `-`.
+fn edit(file: &Path) -> Result<()> {
+    let outputs = || -> Result<Outputs> {
+        Ok(Outputs {
+            folder: save::screenshot_dir()?,
+            server: exe()?,
+        })
+    };
+    // The editor runs detached from the tray or the capture that started it, where nobody reads
+    // its errors, so it shows them in a notification; only what fails before it answers a capture
+    // goes back in the reply, and the capture shows it.
+    let say = |error: anyhow::Error| {
+        show_failure("Cannot open the editor", &format!("{error:#}"));
+        error
+    };
+    if file != Path::new("-") {
+        let opened = Opened::path(file).and_then(|opened| Ok((opened, outputs()?)));
+        let (opened, outputs) = opened.map_err(say)?;
+        return editor_window::run(opened, outputs).map_err(say);
+    }
+    let taken = handoff::read_input(std::io::stdin())
+        .and_then(|png| save::decode_png(&png))
+        .and_then(|capture| Ok((Opened::capture(Document::new(capture)), outputs()?)));
+    handoff::reply(&taken)?;
+    let (opened, outputs) = taken?;
+    editor_window::run(opened, outputs).map_err(say)
 }
 
 fn install_entries() -> Result<()> {
@@ -170,6 +213,13 @@ mod tests {
     fn no_command_runs_the_tray_and_a_capture_waits_only_when_asked() -> Result<()> {
         assert_eq!(parse(&[])?, None);
         assert_eq!(parse(&["tray"])?, Some(Command::Tray));
+        assert_eq!(
+            parse(&["edit", "shot.png"])?,
+            Some(Command::Edit {
+                file: PathBuf::from("shot.png")
+            })
+        );
+        assert!(parse(&["edit"]).is_err(), "edit needs a file");
         assert_eq!(
             parse(&["region"])?,
             Some(Command::Capture(Capture::Region(Delay { delay: 0 })))

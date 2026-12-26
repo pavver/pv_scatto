@@ -11,14 +11,13 @@ pub mod view;
 mod tests;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use anyhow::{Result, anyhow};
 use eframe::egui::{self, ViewportBuilder, ViewportCommand};
 use operator_ui_egui::{Theme, apply, install_fonts};
 
-use crate::export::Export;
+use crate::export::{Delivered, Export};
 use crate::geometry::PixelRect;
 use crate::image::RgbImage;
 use crate::install::APP_ID;
@@ -30,10 +29,10 @@ use view::Overlay;
 /// How a capture ended.
 #[derive(Debug)]
 pub enum Outcome {
-    /// The `area` of the image was saved at `path` and copied to the clipboard.
-    Saved {
-        path: PathBuf,
+    /// The `area` of the image was delivered.
+    Taken {
         area: PixelRect,
+        delivered: Delivered,
     },
     Cancelled,
 }
@@ -111,7 +110,13 @@ impl App {
     /// Delivers the selection and closes, or shows the failure and stays open.
     fn confirm(&mut self, ctx: &egui::Context, rect: PixelRect) {
         match self.export.deliver(self.overlay.image(), rect) {
-            Ok(path) => self.finish(ctx, Ok(Outcome::Saved { path, area: rect })),
+            Ok(delivered) => {
+                let outcome = Outcome::Taken {
+                    area: rect,
+                    delivered,
+                };
+                self.finish(ctx, Ok(outcome));
+            }
             Err(error) => {
                 self.overlay.report_error(ctx, &error);
                 self.failure = Some(error);
@@ -200,7 +205,11 @@ mod app_tests {
             &egui::Context::default(),
             Step::Confirm(rect((0, 0), (1, 1))),
         );
-        let Outcome::Saved { path, area } = take_result(&slot)? else {
+        let Outcome::Taken {
+            area,
+            delivered: Delivered::Saved(path),
+        } = take_result(&slot)?
+        else {
             return Err(anyhow!("not saved"));
         };
         assert!(path.exists());

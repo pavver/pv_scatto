@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 
-use crate::export::Export;
+use crate::export::{Delivered, Export};
 use crate::geometry::PixelRect;
 use crate::image::RgbImage;
 use crate::kwin;
@@ -48,15 +48,6 @@ fn last_for(mode: Mode, state_file: &Path) -> Result<Option<Last>> {
     }
 }
 
-/// The settings from `settings_file` when `mode` uses them; only the overlay modes (`region`,
-/// `fixed`) read the file, so a damaged one stops no other mode.
-fn settings_for(mode: Mode, settings_file: &Path) -> Result<Settings> {
-    match mode {
-        Mode::Region | Mode::Fixed(_) => settings::load(settings_file),
-        _ => Ok(Settings::default()),
-    }
-}
-
 /// What `repeat` takes after `job` saved `area`: a selection is repeated as its area.
 fn remembered(job: Job, area: PixelRect) -> Last {
     match job {
@@ -83,27 +74,25 @@ impl Files {
     }
 }
 
-/// The job of `mode`, with what it needs from `files`.
-fn job_for(mode: Mode, files: &Files) -> Result<Job> {
-    job(
-        mode,
-        last_for(mode, &files.state)?,
-        settings_for(mode, &files.settings)?,
-    )
+/// The job of `mode` as `settings` say, with the last capture from `files` for repeat.
+fn job_for(mode: Mode, settings: Settings, files: &Files) -> Result<Job> {
+    job(mode, last_for(mode, &files.state)?, settings)
 }
 
-/// Runs a capture of `mode` after `delay` seconds; `export` delivers it.
+/// Runs a capture of `mode` after `delay` seconds; `export` delivers it as the settings say:
+/// to the editor, or saved and copied.
 pub fn run(mode: Mode, delay: u32, export: Export, files: &Files) -> Result<Outcome> {
-    let state_file = &files.state;
-    let job = job_for(mode, files)?;
+    let settings = settings::load(&files.settings)?;
+    let job = job_for(mode, settings, files)?;
     notify::countdown(delay)?;
-    let outcome = take(job, export)?;
-    if let Outcome::Saved { path, area } = &outcome {
-        state::save(state_file, remembered(job, *area)).with_context(|| {
-            format!(
+    let outcome = take(job, export.after(settings.after_capture))?;
+    if let Outcome::Taken { area, delivered } = &outcome {
+        state::save(&files.state, remembered(job, *area)).with_context(|| match delivered {
+            Delivered::Saved(path) => format!(
                 "saved {}, but cannot remember it for repeat",
                 path.display()
-            )
+            ),
+            Delivered::Editing => "cannot remember the capture for repeat".to_owned(),
         })?;
     }
     Ok(outcome)
@@ -130,8 +119,8 @@ fn deliver_whole(export: &mut Export, image: &RgbImage) -> Result<Outcome> {
 }
 
 fn deliver(export: &mut Export, image: &RgbImage, area: PixelRect) -> Result<Outcome> {
-    let path = export.deliver(image, area)?;
-    Ok(Outcome::Saved { path, area })
+    let delivered = export.deliver(image, area)?;
+    Ok(Outcome::Taken { area, delivered })
 }
 
 #[cfg(test)]
@@ -168,6 +157,7 @@ mod tests {
         let mine = Settings {
             region: OnRelease::Adjust,
             guides: Tint::Hue,
+            ..Settings::default()
         };
         assert_eq!(
             job(Mode::Region, None, mine)?,
@@ -191,9 +181,13 @@ mod tests {
         };
         std::fs::write(&files.state, "window\n")?;
         std::fs::write(&files.settings, "region = adjust\nguides = hue\n")?;
-        assert_eq!(job_for(Mode::Repeat, &files)?, Job::Whole(Whole::Window));
+        let settings = settings::load(&files.settings)?;
         assert_eq!(
-            job_for(Mode::Region, &files)?,
+            job_for(Mode::Repeat, settings, &files)?,
+            Job::Whole(Whole::Window)
+        );
+        assert_eq!(
+            job_for(Mode::Region, settings, &files)?,
             Job::Select(Start::Draw(OnRelease::Adjust), Tint::Hue)
         );
         std::fs::remove_dir_all(&dir)?;
@@ -201,22 +195,24 @@ mod tests {
     }
 
     #[test]
-    fn only_the_overlay_modes_read_the_settings() -> Result<()> {
-        let dir = scratch("capture-settings-for")?;
+    fn a_damaged_settings_file_stops_every_mode_before_any_capture() -> Result<()> {
+        let dir = scratch("capture-damaged-settings")?;
         std::fs::create_dir_all(&dir)?;
-        let file = dir.join("settings.conf");
-        std::fs::write(&file, "guides = hue\n")?;
-        assert_eq!(settings_for(Mode::Region, &file)?.guides, Tint::Hue);
-        assert_eq!(
-            settings_for(Mode::Fixed(size(3, 3)), &file)?.guides,
-            Tint::Hue
-        );
-        std::fs::write(&file, "region = never\n")?;
-        assert_eq!(settings_for(Mode::Repeat, &file)?, Settings::default());
-        let window = Mode::Whole(Whole::Window);
-        assert_eq!(settings_for(window, &file)?, Settings::default());
-        assert!(settings_for(Mode::Region, &file).is_err());
-        assert!(settings_for(Mode::Fixed(size(3, 3)), &file).is_err());
+        let files = Files {
+            state: dir.join("last"),
+            settings: dir.join("settings.conf"),
+        };
+        std::fs::write(&files.settings, "after_capture = print\n")?;
+        for mode in [Mode::Whole(Whole::Window), Mode::Repeat, Mode::Region] {
+            let export = Export::new(dir.clone(), stub_server(Stub::Ready)?);
+            let error = run(mode, 0, export, &files).err().map(|e| format!("{e:#}"));
+            assert!(
+                error.as_deref().is_some_and(
+                    |e| e.ends_with("`after_capture` is `editor` or `save`, not `print`")
+                ),
+                "{error:?}"
+            );
+        }
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
@@ -256,7 +252,11 @@ mod tests {
         let dir = scratch("capture-whole")?;
         let mut export = Export::new(dir.clone(), stub_server(Stub::Ready)?);
         let image = RgbImage::new(size(3, 2), (0..18).collect())?;
-        let Outcome::Saved { path, area } = deliver_whole(&mut export, &image)? else {
+        let Outcome::Taken {
+            area,
+            delivered: Delivered::Saved(path),
+        } = deliver_whole(&mut export, &image)?
+        else {
             return Err(anyhow!("not saved"));
         };
         assert_eq!(area, rect((0, 0), (2, 1)));

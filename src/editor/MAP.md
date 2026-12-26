@@ -7,7 +7,7 @@ Not here: PNG encoding and file writing (`save.rs`), the clipboard hand-off (`cl
 
 - `annotation.rs` - the object kinds: line and arrow, rectangle, ellipse, highlighter, blur, pixelate, step, text
 - `document.rs` - the document: the capture and its objects bottom to top, changed by edits; crop
-- `effects.rs` - blur and pixelate of the pixels under a rectangle
+- `effects.rs` - blur and pixelate of the pixels under a rectangle, and the whole pixels a rectangle covers
 - `fixtures.rs` - annotations, images and the system fonts the editor's unit tests share
 - `fonts.rs` - the system font list (families and styles) and the face for a text, with a named fallback
 - `history.rs` - undo and redo over whole edits

@@ -41,6 +41,20 @@ impl Length {
         (pixels.is_finite() && pixels > 0.0).then_some(Self(pixels))
     }
 
+    /// `pixels` within [`Self::MIN`]`..=`[`Self::MAX`]; the minimum when it is not a number. It is
+    /// always a length, as a user's number input needs.
+    pub fn clamped(pixels: f32) -> Self {
+        if pixels.is_nan() {
+            return Self::MIN;
+        }
+        Self(pixels.clamp(Self::MIN.0, Self::MAX.0))
+    }
+
+    /// The smallest length a user can set: a tenth of a pixel.
+    pub const MIN: Self = Self(0.1);
+    /// The largest length a user can set.
+    pub const MAX: Self = Self(10_000.0);
+
     pub fn get(self) -> f32 {
         self.0
     }
@@ -163,6 +177,18 @@ mod tests {
         assert_eq!(Length::new(-1.0), None);
         assert_eq!(Length::new(f32::NAN), None);
         assert_eq!(Length::new(f32::INFINITY), None);
+    }
+
+    #[test]
+    fn a_clamped_length_stays_within_its_bounds() {
+        let (min, max) = (Length::MIN, Length::MAX);
+        assert_eq!(Length::clamped(3.5).get(), 3.5);
+        assert_eq!(Length::clamped(0.0), min);
+        assert_eq!(Length::clamped(-4.0), min);
+        assert_eq!(Length::clamped(f32::NAN), min);
+        assert_eq!(Length::clamped(f32::INFINITY), max);
+        assert_eq!(Length::clamped(1e9), max);
+        assert_eq!(Length::clamped(10_000.0), max);
     }
 
     #[test]

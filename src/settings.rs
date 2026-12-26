@@ -5,7 +5,9 @@
 //! * `region`: `instant` takes a region when the button is released after drawing it, `adjust`
 //!   leaves it to adjust and confirm with Enter;
 //! * `guides`: how the guide lines through the pointer contrast with the screen, `lightness`
-//!   (the same hue, lighter or darker) or `hue` (another hue).
+//!   (the same hue, lighter or darker) or `hue` (another hue);
+//! * `after_capture`: `editor` opens every capture in the editor window, `save` saves it to the
+//!   screenshot folder and copies it to the clipboard at once.
 //!
 //! A missing file or key means the default, the first word of each.
 
@@ -13,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::export::AfterCapture;
 use crate::overlay::guides::Tint;
 use crate::overlay::selection::OnRelease;
 use crate::save::{read_if_present, replace};
@@ -24,6 +27,16 @@ pub struct Settings {
     pub region: OnRelease,
     /// How the guide lines get their colours.
     pub guides: Tint,
+    /// What happens to a capture once it is taken.
+    pub after_capture: AfterCapture,
+}
+
+/// The word of an after-capture choice in the file.
+fn after_word(after: AfterCapture) -> &'static str {
+    match after {
+        AfterCapture::Editor => "editor",
+        AfterCapture::Save => "save",
+    }
 }
 
 /// The word of a guide tint in the file.
@@ -46,9 +59,10 @@ impl Settings {
     /// The text of the settings file.
     fn to_text(self) -> String {
         format!(
-            "# pv_scatto settings\nregion = {}\nguides = {}\n",
+            "# pv_scatto settings\nregion = {}\nguides = {}\nafter_capture = {}\n",
             region_word(self.region),
-            guides_word(self.guides)
+            guides_word(self.guides),
+            after_word(self.after_capture)
         )
     }
 
@@ -66,6 +80,7 @@ impl Settings {
             match (key.trim(), value.trim()) {
                 ("region", value) => settings.region = region(value)?,
                 ("guides", value) => settings.guides = guides(value)?,
+                ("after_capture", value) => settings.after_capture = after(value)?,
                 (key, _) => bail!("unknown setting `{key}` on line {}", number + 1),
             }
         }
@@ -87,6 +102,14 @@ fn guides(word: &str) -> Result<Tint> {
         .into_iter()
         .find(|&tint| guides_word(tint) == word)
         .ok_or_else(|| anyhow!("`guides` is `lightness` or `hue`, not `{word}`"))
+}
+
+/// The after-capture choice `word` stands for.
+fn after(word: &str) -> Result<AfterCapture> {
+    [AfterCapture::Editor, AfterCapture::Save]
+        .into_iter()
+        .find(|&after| after_word(after) == word)
+        .ok_or_else(|| anyhow!("`after_capture` is `editor` or `save`, not `{word}`"))
 }
 
 /// The settings file in the XDG config folder.
@@ -123,9 +146,10 @@ mod tests {
     }
 
     #[test]
-    fn by_default_a_region_is_taken_on_release_and_guides_keep_their_hue() {
+    fn by_default_a_region_is_taken_on_release_guides_keep_their_hue_and_the_editor_opens() {
         assert_eq!(Settings::default().region, OnRelease::Capture);
         assert_eq!(Settings::default().guides, Tint::Lightness);
+        assert_eq!(Settings::default().after_capture, AfterCapture::Editor);
         assert_eq!(Settings::parse("").ok(), Some(Settings::default()));
     }
 
@@ -135,12 +159,16 @@ mod tests {
             guides: Tint::Hue,
             ..adjust()
         };
-        for settings in [Settings::default(), adjust(), hue] {
+        let save = Settings {
+            after_capture: AfterCapture::Save,
+            ..Settings::default()
+        };
+        for settings in [Settings::default(), adjust(), hue, save] {
             assert_eq!(Settings::parse(&settings.to_text())?, settings);
         }
         assert_eq!(
             hue.to_text(),
-            "# pv_scatto settings\nregion = adjust\nguides = hue\n"
+            "# pv_scatto settings\nregion = adjust\nguides = hue\nafter_capture = editor\n"
         );
         Ok(())
     }
@@ -162,6 +190,10 @@ mod tests {
         assert_eq!(
             error("guides = rainbow"),
             Some("`guides` is `lightness` or `hue`, not `rainbow`".to_owned())
+        );
+        assert_eq!(
+            error("after_capture = print"),
+            Some("`after_capture` is `editor` or `save`, not `print`".to_owned())
         );
         assert_eq!(
             error("# a\nzoom = 2"),

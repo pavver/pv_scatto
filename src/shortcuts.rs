@@ -5,22 +5,18 @@
 //! desktop entry `pv_scatto install` writes.
 
 use std::collections::HashMap;
-use std::pin::Pin;
 
 use anyhow::{Context, Result, anyhow, bail};
-use futures_core::Stream;
-use zbus::{Connection, Message, Proxy, Variant};
+use zbus::{Connection, Proxy, Variant};
 use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant};
 
 use crate::install::APP_ID;
 use crate::launcher::Launcher;
 use crate::mode::{FIXED_SIZE, Mode, Whole};
+use crate::portal::{PORTAL, PORTAL_PATH, next, request};
 
-const PORTAL: &str = "org.freedesktop.portal.Desktop";
-const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
 const GLOBAL_SHORTCUTS: &str = "org.freedesktop.portal.GlobalShortcuts";
 const REGISTRY: &str = "org.freedesktop.host.portal.Registry";
-const REQUEST: &str = "org.freedesktop.portal.Request";
 
 /// The modes that get a global shortcut, with the trigger pv_scatto asks for first: FastStone
 /// Capture's defaults (Ctrl+Shift+PrtSc freehand and Ctrl+Alt+PrtSc scrolling wait for those
@@ -59,24 +55,6 @@ fn shortcut_list() -> Vec<(String, HashMap<&'static str, Variant<'static>>)> {
             (id(mode), options)
         })
         .collect()
-}
-
-/// The object path of the request a portal call with `token` makes for the connection `sender`.
-fn request_path(sender: &str, token: &str) -> String {
-    let sender = sender.trim_start_matches(':').replace('.', "_");
-    format!("{PORTAL_PATH}/request/{sender}/{token}")
-}
-
-/// The results of a portal request, or why it failed.
-fn response(
-    code: u32,
-    results: HashMap<String, OwnedVariant>,
-) -> Result<HashMap<String, OwnedVariant>> {
-    match code {
-        0 => Ok(results),
-        1 => bail!("the user cancelled the request"),
-        _ => bail!("the portal request failed"),
-    }
 }
 
 /// The session a `CreateSession` response names; portals have sent it as a string and as a path.
@@ -165,36 +143,6 @@ async fn bind(connection: &Connection, session: &OwnedObjectPath) -> Result<()> 
         .map(|_| ())
 }
 
-/// Waits for the response to the portal request `call` makes with `token` in its options;
-/// `call` is not sent before the response is listened for.
-async fn request(
-    connection: &Connection,
-    token: &str,
-    call: impl Future<Output = zbus::Result<Message>>,
-) -> Result<HashMap<String, OwnedVariant>> {
-    let sender = connection
-        .unique_name()
-        .ok_or_else(|| anyhow!("the D-Bus connection has no name"))?;
-    let path = request_path(sender.as_str(), token);
-    // Listen before calling, so the response cannot come first.
-    let request = Proxy::new(connection, PORTAL, path.as_str(), REQUEST).await?;
-    let mut responses = request.receive_signal("Response").await?;
-    call.await?;
-    let message = next(&mut responses)
-        .await
-        .ok_or_else(|| anyhow!("the portal closed the request without a response"))?;
-    let (code, results) = message
-        .body()
-        .deserialize()
-        .context("unexpected portal response")?;
-    response(code, results)
-}
-
-/// The next message of a signal stream.
-async fn next<S: Stream<Item = Message> + Unpin>(stream: &mut S) -> Option<Message> {
-    std::future::poll_fn(|cx| Pin::new(&mut *stream).poll_next(cx)).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,23 +179,6 @@ mod tests {
             .iter()
             .all(|(_, options)| options.contains_key("description"));
         assert!(described);
-    }
-
-    #[test]
-    fn a_request_path_is_built_from_the_sender_and_token() {
-        assert_eq!(
-            request_path(":1.42", "pv_scatto_bind"),
-            "/org/freedesktop/portal/desktop/request/1_42/pv_scatto_bind"
-        );
-    }
-
-    #[test]
-    fn only_a_zero_response_succeeds() -> Result<()> {
-        assert!(response(0, HashMap::new())?.is_empty());
-        let error = |code| response(code, HashMap::new()).err().map(|e| e.to_string());
-        assert_eq!(error(1), Some("the user cancelled the request".to_owned()));
-        assert_eq!(error(2), Some("the portal request failed".to_owned()));
-        Ok(())
     }
 
     #[test]

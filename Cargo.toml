@@ -17,7 +17,7 @@ fontdb = "0.24"
 futures-core = "0.3.34"
 harfrust = "0.15"
 ksni = { version = "0.4.0", default-features = false, features = ["blocking", "zruntime"] }
-operator-ui-egui = { git = "https://github.com/pavver/operator-design-system", rev = "ed7101d", default-features = false, features = ["toast"] }
+operator-ui-egui = { git = "https://github.com/pavver/operator-design-system", rev = "25e73ed", default-features = false, features = ["button-group", "checkbox", "dialog", "icon-button", "menu", "popover", "segmented-control", "slider", "text-field", "toast", "tooltip", "value-fields"] }
 png = "0.18.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

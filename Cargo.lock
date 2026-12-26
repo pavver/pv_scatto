@@ -1937,9 +1937,10 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "operator-ui-egui"
 version = "0.6.0"
-source = "git+https://github.com/pavver/operator-design-system?rev=ed7101d#ed7101dd68fd43046b3750e45d7dde067feff387"
+source = "git+https://github.com/pavver/operator-design-system?rev=25e73ed#25e73ed0ff5c282ecc85edb7eeb7d43e35a25112"
 dependencies = [
  "egui",
+ "log",
  "operator-ui-tokens",
  "resvg",
 ]
@@ -1947,7 +1948,7 @@ dependencies = [
 [[package]]
 name = "operator-ui-tokens"
 version = "0.6.0"
-source = "git+https://github.com/pavver/operator-design-system?rev=ed7101d#ed7101dd68fd43046b3750e45d7dde067feff387"
+source = "git+https://github.com/pavver/operator-design-system?rev=25e73ed#25e73ed0ff5c282ecc85edb7eeb7d43e35a25112"
 
 [[package]]
 name = "option-ext"

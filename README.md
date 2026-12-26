@@ -2,7 +2,7 @@
 
 An open-source screenshot tool for Linux, written in Rust, inspired by FastStone Capture.
 
-**Status:** early. It runs in the tray and captures a region, a fixed-size region, the active monitor, the active window or a clicked window, with an optional delay.
+**Status:** early. It runs in the tray and captures a region, a fixed-size region, the active monitor, the active window or a clicked window, with an optional delay, then opens the capture in an editor to annotate, save and copy.
 The UI is egui with the [Operator Design System](https://github.com/pavver/operator-design-system).
 The prototype that proved the capture paths is kept under the git tag `prototype`.
 
@@ -19,7 +19,8 @@ KDE Plasma on Wayland is supported first; other desktops will follow behind a ca
 ## Tray and hotkeys
 
 `pv_scatto` with no command (or `pv_scatto tray`) stays in the tray.
-Its menu lists every function: the capture modes, fixed sizes, repeat, a delay (none, 3, 5 or 10 seconds), Settings, the screenshot folder and Quit; planned functions are greyed out.
+Its menu lists every function: the capture modes, fixed sizes, repeat, a delay (none, 3, 5 or 10 seconds), Settings, opening an image in the editor, the screenshot folder and Quit; planned functions are greyed out.
+"Open an image in the editor..." asks for a PNG through the desktop's file chooser (the XDG portal).
 A left click on the icon captures a region.
 Only one tray runs per session: launching it again prints `pv_scatto is already running in the tray` and exits.
 Each capture runs as its own `pv_scatto <mode>` process; a failed one shows a notification.
@@ -87,14 +88,15 @@ G switches between the two while selecting; the default is set by Settings > Gui
 By default the region is taken as soon as the mouse button is released after drawing it.
 A click that does not move, or a drag that selects less than 4 x 4 pixels, is taken for a slipped click: nothing is selected and the overlay keeps waiting.
 To adjust the region before taking it, as described above, choose Settings > Region: adjust before capture in the tray, or put `region = adjust` in `~/.config/pv_scatto/settings.conf` (`region = instant` is the default).
-The settings file holds `key = value` lines (`#` starts a comment); a damaged file stops only `region` and `fixed`, and the error names the line.
+The settings file holds `key = value` lines (`#` starts a comment); a damaged file stops every capture before it starts, and the error names the line.
 If saving fails, the drawn region stays to adjust, and Enter tries again.
 The fixed frame always waits for Enter or a double click.
 
 `fixed W H` starts with a W x H frame in the middle of the frozen monitor: a click moves its centre there, dragging moves it, arrows move it by 1 px, Shift+arrows resize it, Enter or a double click takes it, and Esc or a right click cancels.
 
-The capture is saved to `~/Pictures/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.png` and copied to the clipboard as PNG; the command prints the path.
-It can still be pasted after pv_scatto closes: a small `pv_scatto serve-clipboard` process keeps serving it until something else is copied.
+By default every capture then opens in the editor window (see [Editor](#editor)); nothing is saved until you save it there.
+With Settings > After capture: save and copy in the tray, or `after_capture = save` in the settings file (`after_capture = editor` is the default), the capture is instead saved to `~/Pictures/pv_scatto/pv_scatto_YYYY-MM-DD_HH-MM-SS.png` and copied to the clipboard as PNG, and the command prints the path.
+A copy can still be pasted after pv_scatto closes: a small `pv_scatto serve-clipboard` process keeps serving it until something else is copied.
 Errors are printed and the command exits with status 1; a failure inside the overlay shows a toast, and the overlay stays open so you can retry or cancel.
 If the file was saved but the clipboard failed, the message names the saved file, also when you cancel after it.
 
@@ -102,17 +104,38 @@ If the file was saved but the clipboard failed, the message names the saved file
 
 Findings so far are in [docs/prototype-findings.md](docs/prototype-findings.md); the full feature plan is in [docs/roadmap.md](docs/roadmap.md).
 
-## Editor (core only)
+## Editor
 
-The editor has no window yet; its core is a library module (`src/editor/`) that the editor window will drive.
-It holds a capture and annotation objects over it: lines and arrows (triangle, open or disc heads at either end),
-rectangles and ellipses (stroke, fill or both, dash styles), a highlighter, blur and pixelate regions, numbered steps
-and text in any installed font (size, bold, italic, alignment, background box, outline, shadow).
-Objects can be added, removed, moved, reshaped by their handles, restyled, duplicated, brought to front or sent back,
-picked with the pointer, and the image cropped; every edit can be undone and redone.
-Rendering is anti-aliased at the image's resolution; a text whose font is missing is drawn in another one and reported.
-The result is saved as PNG or copied to the clipboard; a project file (a PNG of the result carrying the capture and
-the objects) reopens with every object still editable.
+After a capture the editor window opens on it by itself.
+It runs as its own `pv_scatto edit -` process, which gets the capture on stdin: the capture process ends at once, a new capture never closes an open editor, and several editors can be open.
+`pv_scatto edit FILE` opens a PNG, or a project file (`.pvs.png`) with every object still editable.
+
+The toolbar holds, left to right: Copy, Save, Save as, Save project; Undo, Redo; the tools; zoom out, fit, 100 %, zoom in and the zoom.
+The panel on the right shows the style of the current tool, of the selected object or of the text being typed; changing it restyles the selection as one undo step.
+The status line shows the image size, the pointer position in image pixels, and a font that was missing and replaced.
+
+| Tool | Key | Draws |
+| :--- | :--- | :--- |
+| Select | Esc | click an object to select it, drag it or its handles; double click a text to edit it |
+| Text | F1 | click to type; font family (searchable list of installed fonts), size, bold, italic, colour, box behind |
+| Line | F2 | colour, width, dash, opacity |
+| Arrow | F3 | as Line, plus the head at each end: none, triangle, open, disc |
+| Rectangle | F4 | outline, filled or both; colours, width, dash, opacity |
+| Ellipse | F5 | as Rectangle |
+| Highlighter | F6 | a translucent marker box |
+| Step | F7 | numbered discs counting up |
+| Blur | F8 | blurs the box under it |
+| Pixelate | F9 | pixelates the box under it |
+| Crop | F10 | drag the part to keep |
+
+Other keys: Ctrl+Z undo, Ctrl+Shift+Z or Ctrl+Y redo, Delete or Backspace removes the selection, Ctrl+D duplicates it, arrows move it by 1 px (Shift: 10 px), Esc ends a drag, then deselects, then picks Select.
+Ctrl+wheel zooms about the pointer, the wheel scrolls, a middle drag pans; Ctrl+0 fits, Ctrl+1 is 100 %, Ctrl++ and Ctrl+- zoom.
+Ctrl+C copies the image with every object drawn in, Ctrl+S saves it, Ctrl+Shift+S saves it as (the desktop's file chooser), Ctrl+Alt+S saves the project.
+Save writes back over the PNG that was opened or last saved, over the project that was opened or last saved when no PNG was, else a new file in `~/Pictures/pv_scatto/`; the window stays open and a toast names the file.
+Closing with unsaved changes, or a capture not yet saved or copied, asks first.
+
+The editor core is the library module `src/editor/`: objects over a capture, edits with undo, anti-aliased rendering at the image's resolution, PNG and project output.
+Text alignment, outline and shadow, bring to front and send back exist in the core but have no control in the window yet.
 
 ## Install on Arch Linux
 

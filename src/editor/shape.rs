@@ -7,7 +7,7 @@ use emath::{Pos2, Rect, Vec2};
 use super::annotation::{Annotation, Head, Kind, Line, Shape, Text};
 use crate::geometry::Edge;
 use crate::overlay::layout;
-use crate::overlay::selection::{Grab, Handle};
+use crate::overlay::selection::Handle;
 
 /// What a press takes hold of on a selected object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,25 +74,22 @@ pub fn reshaped(kind: &Kind, grip: Grip, to: Pos2) -> Kind {
     shaped
 }
 
-/// What a press at `pos` takes hold of on the selected `kind`: a handle within `reach`, else the
-/// object itself when the press lands on it. `text_box` gives the box a text takes up.
+/// What a press at `pos` takes hold of on the selected `kind`: the nearest handle within
+/// `reach` (a line's end before its start on a tie), else the object itself when the press lands
+/// on it, so a box moves when held anywhere on it but its corners and the middles of its sides.
+/// `text_box` gives the box a text takes up.
 pub fn grip_at(
     kind: &Kind,
     pos: Pos2,
     reach: f32,
     text_box: &dyn Fn(&Text) -> Result<Rect>,
 ) -> Result<Option<Grip>> {
-    let handle = match kind {
-        Kind::Line(line) => [(Grip::End, line.to), (Grip::Start, line.from)]
-            .into_iter()
-            .filter(|(_, at)| at.distance(pos) <= reach)
-            .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)))
-            .map(|(grip, _)| grip),
-        boxed => match box_rect(boxed).and_then(|rect| layout::hit_test(rect, pos, reach)) {
-            Some(Grab::Handle(handle)) => Some(Grip::Box(handle)),
-            _ => None,
-        },
-    };
+    let handle = handles(kind)
+        .into_iter()
+        .rev()
+        .filter(|(_, at)| at.distance(pos) <= reach)
+        .min_by(|a, b| a.1.distance(pos).total_cmp(&b.1.distance(pos)))
+        .map(|(grip, _)| grip);
     match handle {
         Some(grip) => Ok(Some(grip)),
         None => Ok(hits(kind, pos, reach, text_box)?.then_some(Grip::Body)),
@@ -232,7 +229,7 @@ mod tests {
     use super::*;
     use crate::editor::fixtures::{length, line, rectangle, step, stroke, text};
     use crate::editor::style::{Color, Paint};
-    use crate::geometry::Corner;
+    use crate::geometry::{Corner, Edge};
 
     fn no_text(_: &Text) -> Result<Rect> {
         Ok(Rect::NOTHING)
@@ -446,6 +443,17 @@ mod tests {
             Some(Grip::Body)
         );
         assert_eq!(grip_at(&filled, pos2(90.0, 90.0), 3.0, &no_text)?, None);
+        let outline = rectangle(Paint::Stroke(stroke(2.0)));
+        assert_eq!(
+            grip_at(&outline, pos2(30.0, 11.0), 3.0, &no_text)?,
+            Some(Grip::Box(Handle::Side(Edge::Top))),
+            "a side is held at its middle"
+        );
+        assert_eq!(
+            grip_at(&outline, pos2(18.0, 11.0), 3.0, &no_text)?,
+            Some(Grip::Body),
+            "elsewhere on the side the shape moves"
+        );
         Ok(())
     }
 }

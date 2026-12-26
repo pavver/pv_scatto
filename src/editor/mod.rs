@@ -16,4 +16,4 @@ pub mod style;
 pub mod text;
 
 #[cfg(test)]
-mod fixtures;
+pub(crate) mod fixtures;

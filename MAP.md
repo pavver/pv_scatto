@@ -1,7 +1,7 @@
 # pv_scatto
 
 An open-source screenshot tool for Linux (KDE Plasma on Wayland first), inspired by FastStone Capture.
-Owns the capture backend, the selection overlay and the outputs (file, clipboard).
+Owns the capture backend, the selection overlay, the editor window and the outputs (file, clipboard).
 Not here: the Operator Design System components (a git dependency) and the feature plan (`docs/`).
 
 - `assets/` - the app icon: full-colour and symbolic SVGs, and the tray's fallback PNG renders

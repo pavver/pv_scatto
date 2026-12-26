@@ -1,4 +1,4 @@
-//! Saving a capture: PNG encoding, the screenshot folder, and a file name from the local time
+//! Saving a capture: PNG encoding and decoding, the screenshot folder, and a file name from the local time
 //! that never overwrites an existing file.
 
 use std::fs::{File, OpenOptions};
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{Local, NaiveDateTime};
 
+use crate::geometry::Size;
 use crate::image::RgbImage;
 
 /// The folder inside the user's Pictures folder that captures go to.
@@ -41,6 +42,43 @@ pub fn encode_png_with(image: &RgbImage, chunks: &[([u8; 4], &[u8])]) -> Result<
     Ok(png)
 }
 
+/// Decodes any PNG into an opaque RGB image: grey becomes RGB, deeper samples become 8-bit, a
+/// palette is looked up, and see-through pixels are laid over white.
+pub fn decode_png(png: &[u8]) -> Result<RgbImage> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().context("this is not a PNG image")?;
+    let mut samples = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .context("the image is too large")?
+    ];
+    let frame = reader
+        .next_frame(&mut samples)
+        .context("the PNG image is damaged")?;
+    let size = Size::new(frame.width, frame.height).context("the PNG image is empty")?;
+    let channels = frame.color_type.samples();
+    let rgb = samples[..frame.buffer_size()]
+        .chunks_exact(channels)
+        .flat_map(opaque)
+        .collect();
+    RgbImage::new(size, rgb)
+}
+
+/// The RGB of one pixel of 1 to 4 samples (grey, grey and alpha, RGB, RGBA), laid over white.
+fn opaque(pixel: &[u8]) -> [u8; 3] {
+    let (colour, alpha) = match *pixel {
+        [grey] => ([grey; 3], 255),
+        [grey, alpha] => ([grey; 3], alpha),
+        [r, g, b] => ([r, g, b], 255),
+        [r, g, b, alpha, ..] => ([r, g, b], alpha),
+        [] => ([255; 3], 255),
+    };
+    let alpha = u16::from(alpha);
+    colour.map(|c| ((u16::from(c) * alpha + 255 * (255 - alpha) + 127) / 255) as u8)
+}
+
 /// `~/Pictures/pv_scatto`, following `XDG_PICTURES_DIR`.
 pub fn screenshot_dir() -> Result<PathBuf> {
     let pictures = dirs::picture_dir()
@@ -53,25 +91,30 @@ pub fn stamp(time: NaiveDateTime) -> String {
     time.format("%Y-%m-%d_%H-%M-%S").to_string()
 }
 
-/// `pv_scatto_<stamp>.png`, or `pv_scatto_<stamp>_<attempt>.png` after a clash.
-pub fn file_name(stamp: &str, attempt: u32) -> String {
+/// The extension of a saved image.
+pub const PNG: &str = "png";
+/// The extension of a project file: still a PNG, so any viewer shows it.
+pub const PROJECT: &str = "pvs.png";
+
+/// `pv_scatto_<stamp>.<extension>`, or `pv_scatto_<stamp>_<attempt>.<extension>` after a clash.
+pub fn file_name(stamp: &str, attempt: u32, extension: &str) -> String {
     match attempt {
-        0 => format!("{FOLDER}_{stamp}.png"),
-        n => format!("{FOLDER}_{stamp}_{n}.png"),
+        0 => format!("{FOLDER}_{stamp}.{extension}"),
+        n => format!("{FOLDER}_{stamp}_{n}.{extension}"),
     }
 }
 
-/// Writes `png` into `dir` (created when missing) under a free name for the local time now, and
-/// returns its path.
-pub fn save_now(dir: &Path, png: &[u8]) -> Result<PathBuf> {
-    save_new(dir, &stamp(Local::now().naive_local()), png)
+/// Writes `png` into `dir` (created when missing) under a free name with `extension` for the
+/// local time now, and returns its path.
+pub fn save_now(dir: &Path, extension: &str, png: &[u8]) -> Result<PathBuf> {
+    save_new(dir, &stamp(Local::now().naive_local()), extension, png)
 }
 
-/// Writes `png` into `dir` (created when missing) under the first free name for `stamp`, and
-/// returns its path. A file that fails halfway is removed.
-pub fn save_new(dir: &Path, stamp: &str, png: &[u8]) -> Result<PathBuf> {
+/// Writes `png` into `dir` (created when missing) under the first free name for `stamp` with
+/// `extension`, and returns its path. A file that fails halfway is removed.
+pub fn save_new(dir: &Path, stamp: &str, extension: &str, png: &[u8]) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    let (path, file) = create_free(dir, stamp)?;
+    let (path, file) = create_free(dir, stamp, extension)?;
     if let Err(error) = write_all(file, png) {
         std::fs::remove_file(&path).with_context(|| {
             format!("cannot remove the unfinished {}: {error:#}", path.display())
@@ -105,10 +148,10 @@ pub fn read_if_present(file: &Path) -> Result<Option<String>> {
     }
 }
 
-/// Creates the first name for `stamp` in `dir` that does not exist yet.
-fn create_free(dir: &Path, stamp: &str) -> Result<(PathBuf, File)> {
+/// Creates the first name for `stamp` with `extension` in `dir` that does not exist yet.
+fn create_free(dir: &Path, stamp: &str, extension: &str) -> Result<(PathBuf, File)> {
     for attempt in 0..MAX_ATTEMPTS {
-        let path = dir.join(file_name(stamp, attempt));
+        let path = dir.join(file_name(stamp, attempt, extension));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => return Ok((path, file)),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
@@ -119,7 +162,7 @@ fn create_free(dir: &Path, stamp: &str) -> Result<(PathBuf, File)> {
     }
     bail!(
         "{MAX_ATTEMPTS} files named {} already exist in {}",
-        file_name(stamp, 0),
+        file_name(stamp, 0, extension),
         dir.display()
     )
 }
@@ -137,7 +180,6 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::*;
-    use crate::geometry::Size;
     use crate::test_support::scratch;
 
     #[test]
@@ -166,20 +208,24 @@ mod tests {
     #[test]
     fn a_clash_appends_a_counter() {
         assert_eq!(
-            file_name("2026-01-02_03-04-05", 0),
+            file_name("2026-01-02_03-04-05", 0, PNG),
             "pv_scatto_2026-01-02_03-04-05.png"
         );
         assert_eq!(
-            file_name("2026-01-02_03-04-05", 2),
+            file_name("2026-01-02_03-04-05", 2, PNG),
             "pv_scatto_2026-01-02_03-04-05_2.png"
+        );
+        assert_eq!(
+            file_name("2026-01-02_03-04-05", 1, PROJECT),
+            "pv_scatto_2026-01-02_03-04-05_1.pvs.png"
         );
     }
 
     #[test]
     fn save_new_creates_the_folder_and_never_overwrites() -> Result<()> {
         let dir = scratch("clash")?.join("nested");
-        let first = save_new(&dir, "S", b"one")?;
-        let second = save_new(&dir, "S", b"two")?;
+        let first = save_new(&dir, "S", PNG, b"one")?;
+        let second = save_new(&dir, "S", PNG, b"two")?;
         assert_eq!(first, dir.join("pv_scatto_S.png"));
         assert_eq!(second, dir.join("pv_scatto_S_1.png"));
         assert_eq!(fs::read(&first)?, b"one");
@@ -194,7 +240,7 @@ mod tests {
         fs::create_dir_all(&dir)?;
         let blocker = dir.join("file");
         fs::write(&blocker, b"x")?;
-        let error = save_new(&blocker.join("sub"), "S", b"png");
+        let error = save_new(&blocker.join("sub"), "S", PNG, b"png");
         assert!(error.is_err());
         fs::remove_dir_all(&dir)?;
         Ok(())
@@ -203,7 +249,7 @@ mod tests {
     #[test]
     fn a_missing_folder_is_the_error_not_a_clash() -> Result<()> {
         let dir = scratch("missing")?;
-        let error = create_free(&dir, "S")
+        let error = create_free(&dir, "S", PNG)
             .err()
             .map(|error| format!("{error:#}"));
         let expected = format!("cannot create {}", dir.join("pv_scatto_S.png").display());
@@ -222,7 +268,7 @@ mod tests {
     #[test]
     fn save_now_names_the_file_after_the_time() -> Result<()> {
         let dir = scratch("save-now")?;
-        let path = save_now(&dir, b"png")?;
+        let path = save_now(&dir, PNG, b"png")?;
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let today = Local::now().format("pv_scatto_%Y-%m-%d_").to_string();
         assert!(name.starts_with(&today) && name.ends_with(".png"), "{name}");
@@ -246,6 +292,55 @@ mod tests {
         reader.next_frame(&mut pixels)?;
         assert_eq!(&pixels[..3], image.rgb());
         Ok(())
+    }
+
+    /// A 2x1 PNG of `color` with the samples `data`.
+    fn encoded(color: png::ColorType, depth: png::BitDepth, data: &[u8]) -> Result<Vec<u8>> {
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 2, 1);
+        encoder.set_color(color);
+        encoder.set_depth(depth);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(data)?;
+        writer.finish()?;
+        Ok(png)
+    }
+
+    #[test]
+    fn decode_png_reads_back_what_encode_png_wrote() -> Result<()> {
+        let size = Size::new(2, 1).ok_or_else(|| anyhow!("empty"))?;
+        let image = RgbImage::new(size, vec![1, 2, 3, 250, 251, 252])?;
+        assert_eq!(decode_png(&encode_png(&image)?)?, image);
+        Ok(())
+    }
+
+    #[test]
+    fn decode_png_turns_grey_deep_and_see_through_pngs_into_opaque_rgb() -> Result<()> {
+        use png::{BitDepth, ColorType};
+        let grey = encoded(ColorType::Grayscale, BitDepth::Eight, &[0, 200])?;
+        assert_eq!(decode_png(&grey)?.rgb(), [0, 0, 0, 200, 200, 200]);
+        let deep = encoded(
+            ColorType::Rgb,
+            BitDepth::Sixteen,
+            &[1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0],
+        )?;
+        assert_eq!(decode_png(&deep)?.rgb(), [1, 2, 3, 4, 5, 6]);
+        // Half see-through black over white is mid grey; a clear pixel is white.
+        let rgba = encoded(
+            ColorType::Rgba,
+            BitDepth::Eight,
+            &[0, 0, 0, 128, 9, 9, 9, 0],
+        )?;
+        assert_eq!(decode_png(&rgba)?.rgb(), [127, 127, 127, 255, 255, 255]);
+        let grey_alpha = encoded(ColorType::GrayscaleAlpha, BitDepth::Eight, &[10, 255, 0, 0])?;
+        assert_eq!(decode_png(&grey_alpha)?.rgb(), [10, 10, 10, 255, 255, 255]);
+        Ok(())
+    }
+
+    #[test]
+    fn decode_png_refuses_what_is_not_a_png() {
+        let error = decode_png(b"GIF89a").err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some("this is not a PNG image"));
     }
 
     #[test]

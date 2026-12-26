@@ -232,8 +232,9 @@ fn traced<T: Traced>(cache: &mut Option<T>, key: T::For, fresh: impl FnOnce(T::F
     cache.insert(kept)
 }
 
-/// Whether `pos` is over an egui area above the frozen screen, such as a toast.
-fn over_floating_ui(ctx: &Context, pos: Pos2) -> bool {
+/// Whether `pos` is over an egui area floating above the window's panels, such as a toast or a
+/// popover.
+pub fn over_floating_ui(ctx: &Context, pos: Pos2) -> bool {
     ctx.layer_id_at(pos)
         .is_some_and(|layer| layer.order != Order::Background)
 }
